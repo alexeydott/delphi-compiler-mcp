@@ -63,6 +63,17 @@ async def test_timeout_does_not_poison_next_request(rpc):
     assert await rpc.request("echo", {"value": 42}) == {"value": 42}
 
 
+@pytest.mark.asyncio
+async def test_session_deadline_applies_without_per_request_override(rpc):
+    rpc.request_timeout = 0.05
+    with pytest.raises(TimeoutError):
+        await rpc.request("hang")
+    assert not rpc.pending
+    assert await rpc.request("echo", {"value": "recovered"}, timeout=2) == {
+        "value": "recovered"
+    }
+
+
 @pytest.fixture
 def project(tmp_path):
     root = tmp_path / "Проект navigation"

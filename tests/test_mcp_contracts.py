@@ -52,6 +52,17 @@ async def test_public_tool_schemas_and_toolchain():
         ("debug_evaluate", {"expression": ""}),
         ("debug_wait_for_stop", {"timeout": 0}),
         ("debug_poll_events", {"max_items": 501}),
+        ("debug_open_unit", {"file": "missing.pas"}),
+        ("debug_set_data_breakpoint", {"address": "1234"}),
+        ("debug_set_data_breakpoint", {"address": "0xinvalid"}),
+        ("debug_set_data_breakpoint", {"address": "0x0"}),
+        ("debug_set_data_breakpoint", {"address": "0x10000000000000000"}),
+        ("debug_set_data_breakpoint", {"address": "0x1000", "size": 3}),
+        ("debug_set_data_breakpoint", {"address": "0x1001", "size": 4}),
+        ("debug_set_data_breakpoint", {"address": "0x1000", "pass_count": -1}),
+        ("debug_set_data_breakpoint", {"address": "0x1000", "condition": "x" * 8193}),
+        ("debug_remove_data_breakpoint", {"id": ""}),
+        ("debug_remove_data_breakpoint", {"id": "x" * 81}),
         ("lsp_workspace_symbols", {"query": "X", "limit": 0}),
         ("lsp_connect", {"workspace": ".", "backend": "invented"}),
         ("gui_run_scenario", {"pid": 1, "steps": []}),
@@ -60,6 +71,16 @@ async def test_public_tool_schemas_and_toolchain():
 async def test_invalid_requests_fail_before_mutation(tool, arguments):
     with pytest.raises(ToolError):
         await call(DelphiMCPServer(), tool, **arguments)
+
+
+async def test_open_unit_requires_explicit_connected_ide(tmp_path):
+    source = tmp_path / "One.pas"
+    source.touch()
+    server = DelphiMCPServer()
+    with pytest.raises(ToolError, match="positive line"):
+        await call(server, "debug_open_unit", file=str(source), line=0)
+    with pytest.raises(ToolError, match="debug_connect"):
+        await call(server, "debug_open_unit", file=str(source))
 
 
 @pytest.mark.asyncio

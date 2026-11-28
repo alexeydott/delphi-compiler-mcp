@@ -100,6 +100,39 @@ async def main(args):
             )
         if result.returncode:
             raise SystemExit(result.returncode)
+        with (artifacts / "data-breakpoints-output.txt").open(
+            "w", encoding="utf-8"
+        ) as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "coverage",
+                    "run",
+                    "--parallel-mode",
+                    "scripts/test_data_breakpoints.py",
+                    "--ide-pid",
+                    str(args.ide_pid),
+                    "--bridge-dir",
+                    args.bridge_dir or str(server.debugger.discovery_dir),
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+            )
+        data_report = json.loads(
+            (artifacts / "data-breakpoints.json").read_text(encoding="utf-8")
+        )
+        assert data_report["success"] and sorted(
+            row["platform"] for row in data_report["scenarios"] if "platform" in row
+        ) == ["Win32", "Win64"], data_report
+        results.append(
+            {
+                "suite": "data_breakpoints",
+                "report": str(artifacts / "data-breakpoints.json"),
+                "platforms": 2,
+            }
+        )
     if args.gui:
         subprocess.run(
             [

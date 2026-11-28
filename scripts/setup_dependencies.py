@@ -7,13 +7,24 @@ import json
 import os
 import re
 import shutil
+import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from delphi_mcp_server.eurekalog import pe_platform
 from delphi_mcp_server.toolchain import Toolchain, run_process
 
 SOURCES = {
+    "dpt": (
+        "https://github.com/WladiD/WDDelphiTools",
+        "77031d711447d9c3da7d3e8552763fa851a3448d",
+    ),
+    "slim": (
+        "https://github.com/WladiD/SlimForDelphi",
+        "12b61b1f86b9f7636fc3815c010d22204ff64387",
+    ),
     "lookup": (
         "https://github.com/alexeydott/delphi-lookup",
         "main",
@@ -73,7 +84,7 @@ async def resolved_revision(name, managed, offline, env):
     return commit
 
 
-async def checkout(name, managed, offline, env):
+async def checkout(name, managed, offline, env, submodules=True):
     url, _ = SOURCES[name]
     revision = await resolved_revision(name, managed, offline, env)
     folder = managed / "sources" / (name + "-" + revision[:12])
@@ -101,15 +112,26 @@ async def checkout(name, managed, offline, env):
         ["-C", str(folder), "remote", "add", "origin", url],
         ["-C", str(folder), "fetch", "--depth=1", "origin", revision],
         ["-C", str(folder), "checkout", "--detach", revision],
-        ["-C", str(folder), "submodule", "update", "--init", "--recursive"],
+        *(
+            [["-C", str(folder), "submodule", "update", "--init", "--recursive"]]
+            if submodules
+            else []
+        ),
     ):
-        code, output = await run_process([git, *arguments], managed, env, 180)
+        # Nested vendor submodules exceed MAX_PATH under a per-user cache.
+        # Command-local configuration propagates to submodule Git children;
+        # do not alter the user's global Git settings.
+        code, output = await run_process(
+            [git, "-c", "core.longpaths=true", *arguments], managed, env, 180
+        )
         if code:
             raise RuntimeError(output[-4000:])
     return folder
 
 
-async def build(toolchain, project, output, platform):
+async def build(
+    toolchain, project, output, platform, extra_search_path=None, properties=None
+):
     output.mkdir(parents=True, exist_ok=True)
     env = toolchain.environment()
     command = [
@@ -126,6 +148,17 @@ async def build(toolchain, project, output, platform):
     command += [
         f"/p:DCC_{kind}Output={output}" for kind in ("Exe", "Dcu", "Dcp", "Bpl")
     ]
+    command += [
+        "/p:" + key + "=" + str(value).replace(";", "%3B")
+        for key, value in (properties or {}).items()
+    ]
+    if extra_search_path:
+        nodes = ET.parse(project).getroot().findall(".//{*}DCC_UnitSearchPath")
+        original = ";".join(node.text or "" for node in nodes)
+        command.append(
+            "/p:DCC_UnitSearchPath="
+            + (original + ";" + str(extra_search_path)).replace(";", "%3B")
+        )
     code, log = await run_process(command, project.parent, env, 300)
     # This pinned upstream uses hyphenated project files and underscored Pascal
     # program identifiers. DCC expands {$R *.res} using the latter; MSBuild
@@ -155,6 +188,387 @@ def resource_alias(project):
         return False
     shutil.copy2(generated, alias)
     return True
+
+
+def dpt_loopback(source):
+    """Keep vendor lint's temporary Slim server on loopback; preserve all else."""
+    path = source / "Projects/DPT/Source/DPT.Lint.Task.pas"
+    data = path.read_bytes()
+    marker = b"// DelphiCompilerMCP: local lint transport only"
+    if marker in data:
+        return
+    needle = b"LSlimServer.DefaultPort := LPort;"
+    if data.count(needle) != 1:
+        raise RuntimeError(
+            "DPT lint source changed; review loopback adaptation before building"
+        )
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    replacement = (
+        needle
+        + newline
+        + b"      "
+        + marker
+        + newline
+        + b"      LSlimServer.Bindings.Clear;"
+        + newline
+        + b"      with LSlimServer.Bindings.Add do begin IP := '127.0.0.1'; Port := LPort; end;"
+    )
+    path.write_bytes(data.replace(needle, replacement))
+
+
+def java_runtime(managed, offline):
+    folder = managed / "java/temurin-21.0.13.1-2"
+    home = folder / "jdk-21.0.13.1+2-jre"
+    if (home / "bin/java.exe").is_file():
+        return home
+    if offline:
+        raise RuntimeError(
+            "Offline: Java 21 runtime is not installed; supply -JavaHome"
+        )
+    url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip"
+    digest = "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1"
+    folder.mkdir(parents=True, exist_ok=True)
+    archive = folder / "runtime.zip"
+    if not archive.exists():
+        temporary = archive.with_suffix(".download")
+        with (
+            urllib.request.urlopen(url, timeout=60) as response,
+            temporary.open("wb") as output,
+        ):
+            shutil.copyfileobj(response, output)
+        if hashlib.sha256(temporary.read_bytes()).hexdigest() != digest:
+            raise RuntimeError("Java runtime archive digest mismatch")
+        temporary.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        raise RuntimeError("Cached Java runtime archive digest mismatch")
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(folder)
+    return home
+
+
+def dpt_build_adaptations(source):
+    """Preserve argument boundaries/PID evidence and version metadata for CI."""
+    path = source / "Projects/DPT/Source/DPT.Build.Task.pas"
+    data = path.read_text(encoding="utf-8-sig")
+    if "function DelphiMcpQuoteArgument" not in data:
+        marker = "procedure TDptBuildTask.Parse("
+        if (
+            data.count(marker) != 1
+            or data.count("RunArgs := RunArgs + ' ' + Arg;") != 1
+        ):
+            raise RuntimeError(
+                "DPT Build parser changed; review the argument adaptation"
+            )
+        helper = r"""function DelphiMcpQuoteArgument(const Value: string): string;
+var C: Char; Slashes: Integer;
+begin
+  Result := '"';
+  Slashes := 0;
+  for C in Value do
+    if C = '\' then Inc(Slashes)
+    else
+    begin
+      if C = '"' then Result := Result + StringOfChar('\', Slashes * 2 + 1) + C
+      else Result := Result + StringOfChar('\', Slashes) + C;
+      Slashes := 0;
+    end;
+  Result := Result + StringOfChar('\', Slashes * 2) + '"';
+end;
+
+function DelphiMcpRunDirectory(const ExePath: string): string;
+begin
+  Result := GetEnvironmentVariable('DELPHI_MCP_RUN_CWD');
+  if Result = '' then Result := ExtractFilePath(ExePath);
+end;
+
+"""
+        data = data.replace(marker, helper + marker)
+        data = data.replace(
+            "RunArgs := RunArgs + ' ' + Arg;",
+            "RunArgs := RunArgs + ' ' + DelphiMcpQuoteArgument(Arg);",
+        )
+        data = data.replace(
+            "PChar(ExtractFilePath(ExePath)), SI, PI)",
+            "PChar(DelphiMcpRunDirectory(ExePath)), SI, PI)",
+        )
+        data = data.replace(
+            "RunArgs, '');", "RunArgs, GetEnvironmentVariable('DELPHI_MCP_RUN_CWD'));"
+        )
+        path.write_text(data, encoding="utf-8-sig")
+    data = path.read_text(encoding="utf-8-sig")
+    if "SI.hStdOutput := GetStdHandle(STD_OUTPUT_HANDLE);" not in data:
+        start = data.index("function TDptBuildTask.RunProcessInheritingConsole(")
+        end = data.index("function TDptBuildTask.IsExeLocked(", start)
+        block = data[start:end]
+        needle = "SI.cb := SizeOf(SI);"
+        if block.count(needle) != 1:
+            raise RuntimeError(
+                "DPT run startup changed; review standard-handle adaptation"
+            )
+        block = block.replace(
+            needle,
+            needle
+            + "\n  SI.dwFlags := STARTF_USESTDHANDLES;\n  SI.hStdInput := GetStdHandle(STD_INPUT_HANDLE);\n  SI.hStdOutput := GetStdHandle(STD_OUTPUT_HANDLE);\n  SI.hStdError := GetStdHandle(STD_ERROR_HANDLE);",
+        )
+        path.write_text(data[:start] + block + data[end:], encoding="utf-8-sig")
+    data = path.read_text(encoding="utf-8-sig")
+    if "System.Flush(Output);" not in data:
+        data = data.replace(
+            "SI.hStdError := GetStdHandle(STD_ERROR_HANDLE);",
+            "SI.hStdError := GetStdHandle(STD_ERROR_HANDLE);\n  System.Flush(Output);\n  System.Flush(ErrOutput);",
+        )
+        path.write_text(data, encoding="utf-8-sig")
+    data = path.read_text(encoding="utf-8-sig")
+    if "DELPHI_MCP_BDS_VERSION" not in data:
+        expression = (
+            "ExtractFileName(ExcludeTrailingPathDelimiter(Installation.RootDir))"
+        )
+        needle = "ProductVersion := " + expression + ";"
+        if data.count(needle) != 1:
+            raise RuntimeError("DPT build version selection changed; review adaptation")
+        data = data.replace(
+            needle,
+            "ProductVersion := GetEnvironmentVariable('DELPHI_MCP_BDS_VERSION');\n  if ProductVersion = '' then "
+            + needle,
+        )
+        path.write_text(data, encoding="utf-8-sig")
+    if "function DelphiMcpStartDetached" not in data:
+        helper = """function DelphiMcpStartDetached(const CommandLine, Directory: string): DWORD;
+var SI: TStartupInfo; PI: TProcessInformation; SA: TSecurityAttributes;
+  NullHandle: THandle; Cmd: string; I, J: Integer; Duplicate: Boolean;
+  Handles: array[0..2] of THandle; Flags: array[0..2] of DWORD;
+  Saved: array[0..2] of Boolean;
+begin
+  FillChar(SA, SizeOf(SA), 0); SA.nLength := SizeOf(SA); SA.bInheritHandle := True;
+  NullHandle := CreateFile('NUL', GENERIC_READ or GENERIC_WRITE,
+    FILE_SHARE_READ or FILE_SHARE_WRITE, @SA, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if NullHandle = INVALID_HANDLE_VALUE then RaiseLastOSError;
+  Handles[0] := GetStdHandle(STD_INPUT_HANDLE);
+  Handles[1] := GetStdHandle(STD_OUTPUT_HANDLE);
+  Handles[2] := GetStdHandle(STD_ERROR_HANDLE);
+  try
+    for I := 0 to 2 do
+    begin
+      Duplicate := False;
+      for J := 0 to I - 1 do if Handles[J] = Handles[I] then Duplicate := True;
+      Saved[I] := not Duplicate and GetHandleInformation(Handles[I], Flags[I]);
+      if Saved[I] then SetHandleInformation(Handles[I], HANDLE_FLAG_INHERIT, 0);
+    end;
+    try
+      FillChar(SI, SizeOf(SI), 0); SI.cb := SizeOf(SI);
+      SI.dwFlags := STARTF_USESTDHANDLES;
+      SI.hStdInput := NullHandle; SI.hStdOutput := NullHandle; SI.hStdError := NullHandle;
+      Cmd := CommandLine; UniqueString(Cmd);
+      if not CreateProcess(nil, PChar(Cmd), nil, nil, True, CREATE_NO_WINDOW,
+        nil, PChar(Directory), SI, PI) then RaiseLastOSError;
+      try Result := PI.dwProcessId;
+      finally CloseHandle(PI.hThread); CloseHandle(PI.hProcess); end;
+    finally
+      for I := 0 to 2 do if Saved[I] then
+        SetHandleInformation(Handles[I], HANDLE_FLAG_INHERIT, Flags[I]);
+    end;
+  finally CloseHandle(NullHandle); end;
+end;
+
+"""
+        data = data.replace(
+            "procedure TDptBuildTask.Parse(", helper + "procedure TDptBuildTask.Parse("
+        )
+        start = data.index(
+            "  if NoWait then\n", data.index("procedure TDptBuildAndRunTask.Execute;")
+        )
+        end = data.index("  else\n  begin", start)
+        data = (
+            data[:start]
+            + """  if NoWait then
+  begin
+    Writeln('Starting ' + ExePath + ' ' + RunArgs + ' (detached)...');
+    var LaunchPID := DelphiMcpStartDetached('"' + ExePath + '" ' + RunArgs, DelphiMcpRunDirectory(ExePath));
+    Writeln('DELPHI_MCP_TARGET_PID=' + IntToStr(LaunchPID));
+    System.ExitCode := 0;
+  end
+"""
+            + data[end:]
+        )
+        path.write_text(data, encoding="utf-8-sig")
+    data = path.read_text(encoding="utf-8-sig")
+    start = data.index("function TDptBuildTask.RunProcessInheritingConsole(")
+    end = data.index("function TDptBuildTask.IsExeLocked(", start)
+    block = data[start:end]
+    if "DELPHI_MCP_TARGET_PID=" not in block:
+        needle = "    WaitForSingleObject(PI.hProcess, INFINITE);"
+        if block.count(needle) != 1:
+            raise RuntimeError("DPT waited launch changed; review PID evidence")
+        block = block.replace(
+            needle,
+            "    Writeln('DELPHI_MCP_TARGET_PID=' + IntToStr(PI.dwProcessId));\n    System.Flush(Output);\n"
+            + needle,
+        )
+        path.write_text(data[:start] + block + data[end:], encoding="utf-8-sig")
+    path = source / "Projects/DPT/Source/DPT.Types.pas"
+    data = path.read_text(encoding="utf-8-sig")
+    if "CommandLineToArgvW(GetCommandLineW" not in data:
+        data = data.replace(
+            "  System.Classes,", "  System.Classes, Winapi.Windows, Winapi.ShellAPI,"
+        )
+        old = "constructor TCmdLineConsumer.Create;\nbegin\n  FCurrentParameter := 1;\nend;"
+        new = """constructor TCmdLineConsumer.Create;
+type TArgv = array[0..32767] of PWideChar; PArgv = ^TArgv;
+var Count, I: Integer; Args: PPWideChar;
+begin
+  FCurrentParameter := 1;
+  Args := CommandLineToArgvW(GetCommandLineW, Count);
+  if Args = nil then RaiseLastOSError;
+  try
+    if Count > 1 then
+    begin
+      SetLength(FParams, Count - 1);
+      for I := 1 to Count - 1 do FParams[I - 1] := PArgv(Args)^[I];
+      FCurrentParameter := 0;
+    end;
+  finally LocalFree(HLOCAL(Args)); end;
+end;"""
+        if data.count(old) != 1:
+            raise RuntimeError(
+                "DPT command consumer changed; review Windows argument parsing"
+            )
+        path.write_text(data.replace(old, new), encoding="utf-8-sig")
+    path = source / "Projects/DPT/Source/DPT.BuildEnvironment.Task.pas"
+    data = path.read_text(encoding="utf-8-sig")
+    if "DELPHI_MCP_BDS_VERSION" not in data:
+        for expression in (
+            "ExtractFileName(ExcludeTrailingPathDelimiter(Installation.RootDir))",
+            "ExtractFileName(TargetBdsRoot)",
+        ):
+            data = data.replace(
+                "ProductVersion := " + expression + ";",
+                "ProductVersion := GetEnvironmentVariable('DELPHI_MCP_BDS_VERSION');\n  if ProductVersion = '' then ProductVersion := "
+                + expression
+                + ";",
+            )
+            data = data.replace(
+                "var ProductVersion: String := " + expression + ";",
+                "var ProductVersion: String := GetEnvironmentVariable('DELPHI_MCP_BDS_VERSION');\n  if ProductVersion = '' then ProductVersion := "
+                + expression
+                + ";",
+            )
+        path.write_text(data, encoding="utf-8-sig")
+    if "DELPHI_MCP_REG_VIEW" not in data:
+        needle = """RunReg(Format('reg export "HKEY_LOCAL_MACHINE\\%s" "%s" /y', [RegPath, RegFileHKLM]));"""
+        replacement = """var ViewOption := GetEnvironmentVariable('DELPHI_MCP_REG_VIEW');
+  if ViewOption <> '' then ViewOption := ' /reg:' + ViewOption;
+  RunReg(Format('reg export "HKEY_LOCAL_MACHINE\\%s" "%s" /y', [RegPath, RegFileHKLM]) + ViewOption);"""
+        if data.count(needle) != 1:
+            raise RuntimeError(
+                "DPT registry export changed; review the registry-view adaptation"
+            )
+        path.write_text(data.replace(needle, replacement), encoding="utf-8-sig")
+
+
+async def configure_dpt(args, toolchain, managed, siblings, env):
+    explicit = getattr(args, "dpt_exe", None)
+    source = siblings / "WDDelphiTools"
+    slim = siblings / "SlimForDelphi"
+    if args.managed_only:
+        source = managed / "sources" / ("dpt-" + SOURCES["dpt"][1][:12])
+        slim = managed / "sources" / ("slim-" + SOURCES["slim"][1][:12])
+    if explicit and not explicit.is_file():
+        raise ValueError("Explicit DPT executable does not exist")
+    if not explicit and not (source / "Projects/DPT/Source/DPT.dproj").is_file():
+        source = await checkout("dpt", managed, args.offline, env)
+    if not explicit and not (slim / "Source/Slim.Fixture.pas").is_file():
+        slim = await checkout("slim", managed, args.offline, env, submodules=False)
+    executable = explicit
+    lint_digest = None
+    if not explicit:
+        dpt_loopback(source)
+        dpt_build_adaptations(source)
+        staged = managed / "build" / ("dpt-" + uuid.uuid4().hex)
+        await build(
+            toolchain,
+            source / "Projects/DPT/Source/DPT.dproj",
+            staged,
+            "Win64",
+            slim / "Source",
+        )
+        await build(
+            toolchain, source / "Projects/RsmDesk/Source/RsmDesk.dproj", staged, "Win64"
+        )
+        await build(
+            toolchain,
+            Path(__file__).resolve().parents[1]
+            / "bridges/rsm_inspector/DelphiMcpRsmInspector.dproj",
+            staged,
+            "Win64",
+            properties={"WDDelphiToolsRoot": source},
+        )
+        lint_digest = hashlib.sha256((staged / "DPT.exe").read_bytes()).hexdigest()
+        bundle_digest = hashlib.sha256(
+            b"".join(
+                (staged / name).read_bytes()
+                for name in ("DPT.exe", "RsmDesk.exe", "DelphiMcpRsmInspector.exe")
+            )
+        ).hexdigest()
+        output = (
+            managed
+            / "bin"
+            / (
+                "dpt-"
+                + hashlib.sha256(str(toolchain.root).encode()).hexdigest()[:12]
+                + "-"
+                + bundle_digest[:12]
+            )
+        )
+        if not output.exists():
+            shutil.copytree(staged, output)
+        executable = output / "DPT.exe"
+        if hashlib.sha256(executable.read_bytes()).hexdigest() != lint_digest:
+            raise RuntimeError(
+                "Preserving changed managed DPT distribution: " + str(output)
+            )
+        if not staged.resolve().is_relative_to((managed / "build").resolve()):
+            raise RuntimeError(
+                "Refusing to clean a DPT build outside its managed directory"
+            )
+        shutil.rmtree(staged)
+        shutil.copytree(
+            source / "Projects/DPT/Lint", output / "Lint", dirs_exist_ok=True
+        )
+        template = source / "Examples/MinConsoleApp/Templates/ConsoleApp.TMPL.dproj"
+        templates = output.parent / "Examples/MinConsoleApp/Templates"
+        templates.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(template, templates / template.name)
+    home = getattr(args, "java_home", None)
+    java_error = None
+    if home is None:
+        try:
+            home = await asyncio.to_thread(java_runtime, managed, args.offline)
+        except (OSError, RuntimeError) as error:
+            java_error = str(error)
+    fitnesse = getattr(args, "fitnesse_home", None) or slim / "FitNesse"
+    return {
+        "status": "ready",
+        "executable": str(executable.resolve()),
+        "source_root": str(source),
+        "source": SOURCES["dpt"][0],
+        "java_home": str(home) if home else None,
+        "java_error": java_error,
+        "fitnesse_home": str(fitnesse.resolve()),
+        "lint_executable_sha256": lint_digest,
+        "rsm_inspector": str(executable.parent / "DelphiMcpRsmInspector.exe")
+        if not explicit
+        else None,
+        "rsm_desk": str(executable.parent / "RsmDesk.exe") if not explicit else None,
+        "adaptations": [
+            "loopback_lint",
+            "quoted_run_arguments",
+            "run_pid",
+            "export_version",
+        ]
+        if lint_digest
+        else [],
+        "lint_note": "Lint requires the loopback-adapted source build; an explicit arbitrary EXE is usable for artifact/project analysis only.",
+    }
 
 
 async def configure(args):
@@ -353,6 +767,15 @@ async def configure(args):
             "source": "https://www.eurekalog.com/downloads_delphi",
             "note": "Install the vendor licensed product for compiler instrumentation; the free Tools Pack supplies diagnostics only.",
         }
+    try:
+        components["dpt"] = await configure_dpt(args, toolchain, managed, siblings, env)
+        report["arguments"] += ["--dpt-exe", components["dpt"]["executable"]]
+    except (OSError, RuntimeError) as error:
+        components["dpt"] = {
+            "status": "optional_missing",
+            "reason": str(error),
+            "source": SOURCES["dpt"][0],
+        }
     components["upstream_sources"] = {
         name: {"url": url, "revision": revision}
         for name, (url, revision) in SOURCES.items()
@@ -393,6 +816,9 @@ if __name__ == "__main__":
     parser.add_argument("--autopilot-exe", type=Path)
     parser.add_argument("--refactoring-root", type=Path)
     parser.add_argument("--eurekalog-path", type=Path)
+    parser.add_argument("--dpt-exe", type=Path)
+    parser.add_argument("--java-home", type=Path)
+    parser.add_argument("--fitnesse-home", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument(

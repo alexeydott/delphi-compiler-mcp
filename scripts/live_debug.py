@@ -315,8 +315,14 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                     platform="Win64",
                     args=["--hang"],
                 )
-                await asyncio.sleep(0.3)
-                running = await call("debug_status")
+                # Launch is asynchronous. Do not test a missing pause helper
+                # until the new debuggee actually exists and is running.
+                for _ in range(100):
+                    running = await call("debug_status")
+                    if running["state"] == "running":
+                        break
+                    await asyncio.sleep(0.1)
+                assert running["state"] == "running", running
                 helper = Path(running["win64_pause_helper"])
                 assert helper.resolve().is_relative_to(
                     root / "tests/artifacts/ide-package"

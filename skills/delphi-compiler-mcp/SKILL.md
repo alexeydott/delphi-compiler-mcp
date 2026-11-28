@@ -1,6 +1,6 @@
 ---
 name: delphi-compiler-mcp
-description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate and search Pascal code through native DelphiLSP or delphi-lookup LSP, run verified Autopilot GUI scenarios, and investigate GUI, DLL, console and service crashes or hangs with EurekaLog tools.
+description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate and search Pascal code through native DelphiLSP or delphi-lookup LSP, run verified Autopilot GUI scenarios, and investigate GUI, DLL, console and service crashes or hangs with EurekaLog tools, DPT build management and RsmDesk static symbol analysis.
 ---
 
 # Delphi compiler and diagnostics
@@ -16,3 +16,11 @@ EurekaLog is optional. For native Delphi exceptions, leak checkpoints, shutdown 
 Use delphi-lookup before Pascal changes, confirm current signatures in source, and validate with real builds. Use Autopilot for Delphi GUI interactions; resume a target stopped at a debugger breakpoint first. Preserve unrelated IDE state/processes. State the actual tests and evidence; an MCP handshake is not a GUI/debugger acceptance test.
 
 Use the current `alexeydott/delphi-lookup` fork. Prefer its hybrid route via `lsp_connect(backend="hybrid")` for native navigation plus background project/shared-index search; inspect `lsp_index_status`, `provenance` and `approximate`. Updated lookup supports unsaved synchronization; persisted index candidates remain approximate. See [references/docs/FAQ_RU.md](references/docs/FAQ_RU.md) for backend choice, refresh and installation questions.
+
+For a native LSP crash/hang, inspect `status.native.restart` before reconnecting: the published fork restores project settings and unsaved buffers within a total session budget. Tune `native_restart_attempts`, `native_timeout` and `native_health_interval` through `lsp_connect`; ensure the client's deadline exceeds the returned `request_timeout`. See the recovery section in the referenced AGENTS instructions. Do not apply LSP recovery rules to debugger or GUI mutations.
+
+For memory corruption/value changes, use the real IDE's memory-write breakpoints, including conditions and pointer-slot/pointee distinctions: [references/docs/DATA_BREAKPOINTS_RU.md](references/docs/DATA_BREAKPOINTS_RU.md). A write of the same value also stops; resolve each address again after process/allocation changes.
+
+For DPT `Lint`, `DProjPrintConfigs`, compiled DCU/PE dependency analysis, OpenUnit navigation and `dpt://` links, read [references/docs/DPT_RU.md](references/docs/DPT_RU.md). Use the recorded private Java/FitNesse paths and chosen project style; require fresh nonzero XML assertion counts. OpenUnit/URL opening goes through this authenticated PID-specific ToolsAPI bridge. URL handling does not grant permission to build/run arbitrary commands or replace another active project.
+
+The same guide covers `dpt_build_and_run` (one explicit build/run, arguments, working directory, exit code or detached PID), `dpt_export_build_environment` (private licensed compiler/registry export, destination validation still required), and RsmDesk `rsm_analyze` (paged static procedures/locals/types/imports/source metadata). Verify module/sidecar provenance; unresolved offsets and legacy global metadata are not runtime addresses. Prefer existing compiler/LSP/debugger operations for the tasks they already handle.

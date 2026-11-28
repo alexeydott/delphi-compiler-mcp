@@ -36,6 +36,8 @@ Optional integrations use separate installations; saved component paths precede 
 |---|---|---|
 | Native Delphi LSP | `--lsp-exe` / `DELPHI_LSP_EXE` | selected Delphi `bin\DelphiLSP.exe` |
 | Indexed LSP | `--lookup-home` / `DELPHI_LOOKUP_HOME` | selected Delphi `tools\delphi-lookup` |
+| DPT | `--dpt-exe` / `DELPHI_DPT_EXE` | recorded private source-built distribution |
+| RsmDesk CLI inspector | `--rsm-exe` / `DELPHI_RSM_INSPECTOR_EXE` | recorded distribution beside DPT/RsmDesk GUI |
 | EurekaLog 7 | `--eurekalog-path` / `EUREKALOG_PATH` | `D:\tools\EurekaLog7` |
 | Autopilot MCP executable | `--autopilot-exe` / `AUTOPILOT_MCP_EXE` | `D:\tools\delphi-autopilot\Source\McpServer\Win32_Release\Autopilot.Mcp.exe` |
 
@@ -49,6 +51,9 @@ Their source, binaries and licenses are **not bundled**. Autopilot adapter start
 | Session | `debug_list_ides`, `debug_connect`, `debug_prepare_project`, `debug_launch`, `debug_attach`, `debug_detach`, `debug_disconnect` |
 | Execution | `debug_status`, `debug_continue`, `debug_pause`, `debug_stop`, `debug_step_into/over/out`, `debug_wait_for_stop` |
 | Inspection | breakpoints with condition/pass count, threads, stack trace, Pascal evaluate/deferred result, buffered events |
+| Memory/source | conditional memory-write breakpoints (Win32/Win64, including 64-bit addresses), owned-watch lifecycle, PID-specific `debug_open_unit` |
+| DPT | project configurations/output/search paths, isolated vendor Lint, DCU analysis/diff/index queries, PE analysis, `dpt://`, one-command BuildAndRun and ExportBuildEnvironment |
+| RsmDesk | paged RSM procedures/locals, types/members/properties, enums, imports, sources and exact global lookup with provenance limits |
 | EurekaLog | info, prepare, postprocess, module info, report reader, threads snapshot, service status, DbgHelp validation |
 | LSP | native/lookup/hybrid sessions, definition/declaration/type definition, hover/completion, document/workspace symbols, references with provenance, scoped identifier search, background index status/reindex, diagnostics |
 | GUI | `gui_backend_info`, `gui_call`, `gui_run_scenario` with exact assertions and stop-on-error |
@@ -65,6 +70,8 @@ Install test dependencies once:
 ```
 
 This runs Python tests and compiles/runs native **DUnitX transport tests for Win32 and Win64**, checking discovered test counts and NUnit XML. It follows the supplied `D:\tools\delphi-targeted-tests` methodology. Artifacts stay in ignored `tests\artifacts` / `.mcp-build` directories.
+
+Full integration tests require the installer-built adapted DPT/RsmDesk inspector and private Java/FitNesse setup described in [docs/DPT_RU.md](docs/DPT_RU.md). They compile actual Win32/Win64 fixtures for BuildAndRun and RSM analysis, exercise positive/negative Lint assertions, and test errors/timeouts separately. Live IDE runs also execute conditional memory-write breakpoints on both architectures.
 
 Every run erases old coverage data and enforces **100% Python statement/branch coverage** across the complete server package. Controlled error/timeout tests complement real compiler and IDE scenarios; the percentage does not measure Pascal coverage. See [docs/TESTING.md](docs/TESTING.md) for failure contracts, test design and the regression caught by the clean run.
 

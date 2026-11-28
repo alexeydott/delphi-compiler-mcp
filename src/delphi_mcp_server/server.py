@@ -15,6 +15,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import __version__
 from .debugger import DebuggerBridge
+from .dpt import DptTools
 from .eurekalog import EurekaLogTools
 from .gui import AutopilotAdapter
 from .lsp import LspBridge
@@ -32,6 +33,8 @@ class DelphiMCPServer:
         autopilot_exe: Path | None = None,
         lsp_exe: Path | None = None,
         lookup_home: Path | None = None,
+        dpt_exe: Path | None = None,
+        rsm_exe: Path | None = None,
     ):
         self.toolchain = Toolchain(delphi_path)
         self.log_dir = (
@@ -50,6 +53,7 @@ class DelphiMCPServer:
         self.eurekalog = EurekaLogTools(self.toolchain, eurekalog_path)
         self.gui = AutopilotAdapter(self.debugger, autopilot_exe)
         self.lsp = LspBridge(self.toolchain, lsp_exe, lookup_home)
+        self.dpt = DptTools(self.toolchain, dpt_exe, rsm_exe)
         self._build_lock = asyncio.Lock()
 
         @asynccontextmanager
@@ -122,6 +126,7 @@ class DelphiMCPServer:
         self.eurekalog.register_tools(self.mcp)
         self.gui.register_tools(self.mcp)
         self.lsp.register_tools(self.mcp)
+        self.dpt.register_tools(self.mcp)
 
     def discover_project(self) -> Path:
         candidates = sorted(Path.cwd().glob("*.dproj"))

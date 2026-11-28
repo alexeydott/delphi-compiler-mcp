@@ -20,4 +20,6 @@ tests/fixtures/*.vrc
 !.coveragerc
 rad_plugin/*.res
 rad_plugin/*.vrc
+bridges/rsm_inspector/*.res
+bridges/rsm_inspector/*.vrc
 *.before-eurekalog-*.bak

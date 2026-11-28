@@ -25,7 +25,14 @@ async def test_valid_debugger_tools_preserve_arguments_and_event_cursor(tmp_path
 
     assert (await call("debug_connect", ide_pid=123))["pid"] == 123
     bridge.connect.assert_awaited_once_with(123)
+    bridge.ide_pid = 123
     cases = [
+        (
+            "debug_open_unit",
+            {"file": str(source), "line": 7},
+            "openUnit",
+            {"file": str(source), "line": 7},
+        ),
         (
             "debug_prepare_project",
             {"project": str(project)},
@@ -68,6 +75,29 @@ async def test_valid_debugger_tools_preserve_arguments_and_event_cursor(tmp_path
             {"file": str(source), "line": 7},
         ),
         (
+            "debug_set_data_breakpoint",
+            {
+                "address": "0X1234567800000000",
+                "size": 8,
+                "condition": "Value=12",
+                "pass_count": 2,
+            },
+            "setDataBreakpoint",
+            {
+                "address": "0x1234567800000000",
+                "size": 8,
+                "condition": "Value=12",
+                "pass_count": 2,
+                "enabled": True,
+            },
+        ),
+        (
+            "debug_remove_data_breakpoint",
+            {"id": "owned-id"},
+            "removeDataBreakpoint",
+            {"id": "owned-id"},
+        ),
+        (
             "debug_stack_trace",
             {"thread_id": 55, "max_frames": 3},
             "stackTrace",
@@ -104,6 +134,7 @@ async def test_valid_debugger_tools_preserve_arguments_and_event_cursor(tmp_path
         ("debug_step_out", "stepOut"),
         ("debug_threads", "threads"),
         ("debug_list_breakpoints", "listBreakpoints"),
+        ("debug_list_data_breakpoints", "listDataBreakpoints"),
     ]:
         await call(name)
         bridge.call.assert_awaited_with("debug/" + method)
@@ -148,7 +179,7 @@ def test_actual_cli_module_entry_point_reports_version():
         capture_output=True,
         timeout=15,
     )
-    assert result.returncode == 0 and b"2.1.0" in result.stdout
+    assert result.returncode == 0 and b"2.2.0" in result.stdout
 
 
 @pytest.mark.asyncio

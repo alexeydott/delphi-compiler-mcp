@@ -50,7 +50,10 @@ async def test_real_hybrid_native_unsaved_navigation_search_and_refresh(project)
             settings_file=str(config),
         )
         assert info["server"]["name"] == "delphi-lookup-hybrid"
+        assert info["request_timeout"] == 195
         status = await wait_index(server)
+        assert status["apiVersion"] == "2.0"
+        assert status["native"]["restart"]["maxAttempts"] == 3
         assert status["native"]["state"] == "connected", status
         assert Path(status["native"]["delphiRoot"]) == server.toolchain.root
         assert all(
@@ -112,6 +115,134 @@ async def test_real_hybrid_native_unsaved_navigation_search_and_refresh(project)
         await server.lsp.close()
     assert (shared.stat().st_mtime_ns if shared.exists() else None) == stamp
     assert main.read_text() == original
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"native_restart_attempts": -1},
+        {"native_restart_attempts": 21},
+        {"native_restart_attempts": True},
+        {"native_restart_attempts": 1.5},
+        {"native_timeout": 0},
+        {"native_timeout": float("nan")},
+        {"native_timeout": float("inf")},
+        {"native_health_interval": -1},
+        {"native_health_interval": float("nan")},
+    ],
+)
+async def test_invalid_recovery_settings_preserve_existing_session(tmp_path, arguments):
+    bridge = LspBridge(Toolchain())
+    bridge.close = AsyncMock()
+    with pytest.raises(ValueError, match="native_restart_attempts"):
+        await bridge.connect(tmp_path, "hybrid", **arguments)
+    bridge.close.assert_not_awaited()
+
+
+async def test_custom_recovery_flags_and_frontend_deadline(tmp_path, monkeypatch):
+    bridge = LspBridge(Toolchain())
+    start, request = AsyncMock(), AsyncMock(return_value={"capabilities": {}})
+    monkeypatch.setattr(lsp.LspClient, "start", start)
+    monkeypatch.setattr(lsp.LspClient, "request", request)
+    monkeypatch.setattr(lsp.LspClient, "notify", AsyncMock())
+    result = await bridge.connect(
+        tmp_path,
+        "hybrid",
+        native_restart_attempts=1,
+        native_timeout=25,
+        native_health_interval=0,
+    )
+    command = start.await_args.args[0]
+    for option, value in [
+        ("--native-restart-attempts", "1"),
+        ("--native-timeout", "25"),
+        ("--native-health-interval", "0"),
+    ]:
+        assert command[command.index(option) + 1] == value
+    assert result["request_timeout"] == 125
+
+
+async def test_real_hybrid_recovers_unsaved_buffer_then_exhausts_budget(project):
+    import ctypes
+    from ctypes import wintypes as W
+
+    root, config = project
+    server = DelphiMCPServer()
+    main = root / "Main.dpr"
+    original = main.read_text()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    kernel.OpenProcess.restype = W.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [
+        W.HANDLE,
+        W.DWORD,
+        W.LPWSTR,
+        ctypes.POINTER(W.DWORD),
+    ]
+    kernel.TerminateProcess.argtypes = [W.HANDLE, W.UINT]
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+
+    def terminate_owned_native(status):
+        handle = kernel.OpenProcess(0x1000 | 1, False, status["native"]["pid"])
+        assert handle, ctypes.get_last_error()
+        try:
+            name, size = ctypes.create_unicode_buffer(32768), W.DWORD(32768)
+            assert kernel.QueryFullProcessImageNameW(
+                handle, 0, name, ctypes.byref(size)
+            )
+            assert Path(name.value).resolve() == server.lsp.executable
+            assert kernel.TerminateProcess(handle, 125)
+        finally:
+            assert kernel.CloseHandle(handle)
+
+    async def wait_state(predicate):
+        for _ in range(200):
+            status = (await call(server, "lsp_index_status"))["status"]
+            if predicate(status["native"]):
+                return status
+            await asyncio.sleep(0.1)
+        raise AssertionError(status)
+
+    try:
+        info = await call(
+            server,
+            "lsp_connect",
+            workspace=str(root),
+            backend="hybrid",
+            settings_file=str(config),
+            native_restart_attempts=1,
+            native_timeout=5,
+            native_health_interval=0,
+        )
+        assert info["request_timeout"] == 60
+        status = await wait_index(server)
+        assert status["native"]["state"] == "connected", status
+        await call(
+            server,
+            "lsp_open_document",
+            file=str(main),
+            text=original.replace("Total", "UnsavedTotal"),
+        )
+        hover = await call(server, "lsp_hover", file=str(main), line=5, character=4)
+        assert "UnsavedTotal" in json.dumps(hover) and hover["provenance"] == "native"
+        old_pid = status["native"]["pid"]
+        terminate_owned_native(status)
+        recovered = await wait_state(
+            lambda n: n["state"] == "connected" and n["pid"] != old_pid
+        )
+        assert recovered["native"]["restart"]["attemptsUsed"] == 1
+        hover = await call(server, "lsp_hover", file=str(main), line=5, character=4)
+        assert "UnsavedTotal" in json.dumps(hover) and hover["provenance"] == "native"
+        terminate_owned_native(recovered)
+        exhausted = await wait_state(lambda n: n["restart"]["state"] == "exhausted")
+        assert exhausted["native"]["restart"]["attemptsRemaining"] == 0
+        candidates = await call(
+            server, "lsp_search_identifiers", query="AddValues", scope="project"
+        )
+        assert candidates["result"] and candidates["approximate"]
+        assert main.read_text() == original
+    finally:
+        await server.lsp.close()
 
 
 @pytest.mark.asyncio

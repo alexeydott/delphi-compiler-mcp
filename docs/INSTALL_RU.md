@@ -72,6 +72,12 @@ URL и правила выбора ревизий находятся в `scripts
 
 ## Краткие маршруты работы
 
+DPT, OpenUnit, Lint и URL-протокол описаны в [DPT_RU.md](DPT_RU.md). Дополнительные параметры установки: `-DptExe`, `-JavaHome`, `-FitNesseHome`, `-NoRegisterDptProtocol`. Обычная установка собирает адаптированный DPT из исходников с отдельными SlimForDelphi/Java 21/FitNesse, регистрирует только пользовательский `dpt://` и сохраняет прежнюю регистрацию. CLI `RECENT/LATEST` не используется для выбора чужой Delphi; каждый project/lint вызов проверяет выбранный root. Профиль содержит реальные пути и SHA-256 линтера. Для исключения блокировок DPT разворачивается в отдельный каталог с хешем бинарника. Глобальные Java/PATH и регистрации других IDE не меняются.
+
+Опубликованный lookup main проверен на ревизии `c5f93a7890ae1618ee468558f6daa5a6dc8dc059`; bootstrap записывает фактически полученный SHA и разворачивает отдельную папку с EXE и `LSP/*.py`. При повторной online-установке разрешается актуальный main; offline требует уже полученную ревизию. Чужие checkout не сбрасываются. Общую базу библиотек не заменять проектным индексом. Отдельный lookup MCP для этого адаптера не нужен.
+
+Codex-регистрация дополнительно задаёт `tool_timeout_sec=300` для `delphi-compiler-mcp` (либо сохраняет большее значение). `scripts/configure_codex.py` обновляет TOML через сохраняющий комментарии parser и атомарную замену. Путь берётся из `CODEX_HOME` либо `%USERPROFILE%/.codex`. Остальные записи MCP не меняются. У других клиентов вручную выставить лимит больше `request_timeout`, возвращаемого hybrid connect. Параметры восстановления и выбор `bin64/DelphiLSP.exe` для больших моделей описаны в [AGENTS.md](../AGENTS.md#hybrid-recovery-and-client-deadline) и [FAQ_RU.md](FAQ_RU.md).
+
 | Задача | Последовательность |
 |---|---|
 | Сборка | `toolchain_info` → `compile(project, platform, config)` → проверить `success`, диагностические строки и полный лог. |
@@ -90,3 +96,6 @@ SCM-тест запускается отдельно: `python scripts/test_scm.p
 Тест создаёт только `DelphiMcpTest_<run-id>_*` под `LocalService`, выдаёт ей доступ только к временной fixture и папке отчётов, проверяет Session 0/PID/account, нормальную остановку и код ошибки/report, затем удаляет службы. При зависании сохраняет snapshot и завершает лишь проверенный PID своей fixture. `--cleanup <manifest>` предназначен только для оставшихся служб того же запуска.
 
 Для сырого `StartServiceCtrlDispatcher` callback поток создан Windows, а не `TThread`. В нашем проверенном EurekaLog-сценарии нужны `System.IsMultiThread := True` до запуска dispatcher и явная активация EurekaLog **в service worker**, с восстановлением его прежнего состояния. Не активировать обработчик во всех чужих системных потоках. Без активации тест выявил fallback RTL-handler → `TThread.Synchronize` → зависание, потому что основной поток занят SCM dispatcher. `SvcMgr`-служба требует своего штатного Service profile и собственного сценария.
+
+
+DPT build management: `dpt_build_and_run` собирает и запускает выбранный EXE одной операцией, `dpt_export_build_environment` экспортирует частное окружение с manifest. RsmDesk: `rsm_backend_info` и `rsm_analyze` читают процедуры/locals/types/imports/source из RSM, с явными ограничениями статических адресов. Установщик собирает DPT, RsmDesk и inspector; `-RsmExe` / `--rsm-exe` / `DELPHI_RSM_INSPECTOR_EXE` задаёт другой inspector. Подробности, аргументы, exit codes, лицензирование экспорта и provenance: [DPT_RU.md](DPT_RU.md).

@@ -345,6 +345,65 @@ class DebuggerBridge:
             )
 
         @mcp.tool()
+        async def debug_set_data_breakpoint(
+            address: str,
+            size: int = 4,
+            condition: str = "",
+            enabled: bool = True,
+            pass_count: int = 0,
+        ) -> dict[str, Any]:
+            """Watch writes to a naturally aligned memory range in a stopped Win32/Win64 debuggee. Address is 0x-prefixed hex: use evaluate(variable).address for its storage, including a pointer slot; use a pointer's evaluated value for its pointee. Size 1/2/4, also 8 on Win64. Optional Pascal condition is evaluated at the hit. Inspect valid; only bridge-owned IDs can be removed. Addresses expire when the process/allocation ends. Pure read watchpoints are not exposed."""
+            if not address.startswith(("0x", "0X")):
+                raise ValueError("address must be 0x-prefixed hexadecimal")
+            value = int(address, 16)
+            if not 0 < value < 2**64 or size not in (1, 2, 4, 8) or value % size:
+                raise ValueError(
+                    "Require a nonzero UInt64 address, size 1/2/4/8 and natural alignment"
+                )
+            if pass_count < 0 or len(condition) > 8192:
+                raise ValueError(
+                    "Require nonnegative pass_count and condition up to 8192 characters"
+                )
+            return await self.call(
+                "debug/setDataBreakpoint",
+                {
+                    "address": f"0x{value:016X}",
+                    "size": size,
+                    "condition": condition,
+                    "enabled": enabled,
+                    "pass_count": pass_count,
+                },
+            )
+
+        @mcp.tool()
+        async def debug_open_unit(file: str, line: int = 1) -> dict[str, Any]:
+            """Open a Pascal source at a one-based line in the explicitly connected IDE. Preserves unsaved buffers/project. OpenUnit functionality uses this authenticated PID-specific ToolsAPI channel. Resolve member implementations with LSP first, then pass their real line."""
+            path = Path(file)
+            if not path.is_absolute() or not path.is_file() or line < 1:
+                raise ValueError(
+                    "Require an existing absolute source file and positive line"
+                )
+            if self.ide_pid is None:
+                raise ValueError(
+                    "Call debug_connect with the intended IDE PID before opening a unit"
+                )
+            return await self.call(
+                "debug/openUnit", {"file": str(path.resolve()), "line": line}
+            )
+
+        @mcp.tool()
+        async def debug_list_data_breakpoints() -> dict[str, Any]:
+            """List bridge-owned memory-write breakpoints, IDs, addresses, process IDs, sizes, conditions and actual validity; IDE/user breakpoints are preserved."""
+            return await self.call("debug/listDataBreakpoints")
+
+        @mcp.tool()
+        async def debug_remove_data_breakpoint(id: str) -> dict[str, Any]:
+            """Remove one bridge-owned data breakpoint by its returned ID while stopped. Never removes an arbitrary IDE/user breakpoint."""
+            if not id or len(id) > 80:
+                raise ValueError("Require the data breakpoint ID returned by set/list")
+            return await self.call("debug/removeDataBreakpoint", {"id": id})
+
+        @mcp.tool()
         async def debug_stack_trace(
             thread_id: int = 0, max_frames: int = 40
         ) -> dict[str, Any]:

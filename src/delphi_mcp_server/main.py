@@ -56,6 +56,16 @@ Examples:
         "--eurekalog-path", type=Path, help="EurekaLog root (overrides EUREKALOG_PATH)"
     )
     parser.add_argument(
+        "--dpt-exe",
+        type=Path,
+        help="WDDelphiTools DPT executable (overrides DELPHI_DPT_EXE)",
+    )
+    parser.add_argument(
+        "--rsm-exe",
+        type=Path,
+        help="RsmDesk reader CLI inspector (overrides DELPHI_RSM_INSPECTOR_EXE)",
+    )
+    parser.add_argument(
         "--log-file",
         type=Path,
         help="Path to log file (default: current directory/last_build.log)",
@@ -93,6 +103,8 @@ Examples:
             autopilot_exe=args.autopilot_exe,
             lsp_exe=args.lsp_exe,
             lookup_home=args.lookup_home,
+            dpt_exe=args.dpt_exe,
+            rsm_exe=args.rsm_exe,
         )
 
         if args.transport == "stdio":

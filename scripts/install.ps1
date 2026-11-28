@@ -9,11 +9,16 @@ param(
     [switch]$SkipStdlibIndex,
     [switch]$IndexStdlib,
     [switch]$CompilerOnly,
+    [switch]$NoRegisterDptProtocol,
     [string]$SourcesRoot,
     [string]$LookupHome,
     [string]$AutopilotExe,
     [string]$EurekaLogPath,
-    [string]$RefactoringRoot
+    [string]$RefactoringRoot,
+    [string]$DptExe,
+    [string]$RsmExe,
+    [string]$JavaHome,
+    [string]$FitNesseHome
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -66,7 +71,7 @@ $dependencyArgs = @((Join-Path $PSScriptRoot 'setup_dependencies.py'), '--delphi
 if ($Offline) { $dependencyArgs += '--offline' }
 if ($SkipStdlibIndex) { $dependencyArgs += '--no-stdlib-index' }
 if ($IndexStdlib) { $dependencyArgs += '--index-stdlib' }
-foreach ($entry in @(@('sources-root', $SourcesRoot), @('lookup-home', $LookupHome), @('autopilot-exe', $AutopilotExe), @('eurekalog-path', $EurekaLogPath), @('refactoring-root', $RefactoringRoot))) {
+foreach ($entry in @(@('sources-root', $SourcesRoot), @('lookup-home', $LookupHome), @('autopilot-exe', $AutopilotExe), @('eurekalog-path', $EurekaLogPath), @('refactoring-root', $RefactoringRoot), @('dpt-exe', $DptExe), @('java-home', $JavaHome), @('fitnesse-home', $FitNesseHome))) {
     if ($entry[1]) { $dependencyArgs += @('--' + $entry[0], $entry[1]) }
 }
 & $pythonExe @dependencyArgs
@@ -76,9 +81,16 @@ $dependencies | Add-Member -NotePropertyName checkout_root -NotePropertyValue $r
 $dependencies | Add-Member -NotePropertyName python_executable -NotePropertyValue $pythonExe -Force
 $dependencies | Add-Member -NotePropertyName compiler_only -NotePropertyValue ([bool]$CompilerOnly) -Force
 $dependencies | Add-Member -NotePropertyName selection -NotePropertyValue 'Explicit IDE path/version selected at installation' -Force
+if ($BridgeDirectory) { $dependencies | Add-Member -NotePropertyName bridge_directory -NotePropertyValue $BridgeDirectory -Force }
 [System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 $serverArguments = @('-m', 'delphi_mcp_server.main') + @($dependencies.arguments)
 if ($BridgeDirectory) { $serverArguments += @('--bridge-dir', $BridgeDirectory) }
+if ($RsmExe) {
+    $RsmExe = (Resolve-Path -LiteralPath $RsmExe).Path
+    $serverArguments += @('--rsm-exe', $RsmExe)
+    $dependencies.components.dpt | Add-Member -NotePropertyName rsm_inspector -NotePropertyValue $RsmExe -Force
+    [System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+}
 $clientConfig = @{ mcpServers = @{ 'delphi-compiler-mcp' = @{ command = $pythonExe; args = $serverArguments } } }
 $clientConfigFile = Join-Path $stateDirectory 'mcp_config.json'
 [System.IO.File]::WriteAllText($clientConfigFile, ($clientConfig | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
@@ -104,6 +116,8 @@ if ($dependencies.components.lookup.status -eq 'ready') { $pathMappings['D:\Emba
 if ($dependencies.components.autopilot.status -eq 'ready') { $pathMappings['D:\tools\delphi-autopilot'] = $dependencies.components.autopilot.source_root }
 if ($dependencies.components.eurekalog.root) { $pathMappings['D:\tools\EurekaLog7'] = $dependencies.components.eurekalog.root }
 if ($dependencies.components.refactoring_light.root) { $pathMappings['D:\tools\DelphiRefactoringLight'] = $dependencies.components.refactoring_light.root }
+if ($dependencies.components.dpt.source_root) { $pathMappings['D:\tools\WDDelphiTools'] = $dependencies.components.dpt.source_root }
+if ($dependencies.components.dpt.fitnesse_home) { $pathMappings['D:\tools\SlimForDelphi'] = Split-Path $dependencies.components.dpt.fitnesse_home -Parent }
 $pathMappings['D:\Embarcadero RAD Studio\23.0'] = $DelphiPath
 $pathMappings['D:\tools\delphi-compiler-mcp'] = $repoRoot
 $referenceFiles = @((Join-Path $skillReferences 'AGENTS.md'), (Join-Path $skillReferences 'README.md'))
@@ -116,9 +130,15 @@ foreach ($referenceFile in $referenceFiles) {
 if (-not $NoRegisterCodex -and (Get-Command codex -ErrorAction SilentlyContinue)) {
     & codex mcp add delphi-compiler-mcp --env "DELPHI_PATH=$DelphiPath" -- $pythonExe @serverArguments
     if ($LASTEXITCODE -ne 0) { throw 'Codex MCP registration failed' }
+    $codexConfigRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+    & $pythonExe (Join-Path $PSScriptRoot 'configure_codex.py') (Join-Path $codexConfigRoot 'config.toml') --timeout 300
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure the MCP recovery deadline' }
 }
 $activeProfile = Join-Path $env:LOCALAPPDATA 'delphi-compiler-mcp\active-installation.json'
 [System.IO.File]::WriteAllText($activeProfile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+if (-not $CompilerOnly -and -not $NoRegisterDptProtocol) {
+    & (Join-Path $PSScriptRoot 'register_dpt_protocol.ps1') -PythonExe $pythonExe -Profile $dependencyFile -StateDirectory $stateDirectory
+}
 foreach ($component in $dependencies.components.PSObject.Properties) {
     if ($component.Value.status) { Write-Output ($component.Name + ': ' + $component.Value.status) }
 }

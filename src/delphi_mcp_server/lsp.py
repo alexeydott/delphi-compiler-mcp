@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -42,6 +43,7 @@ class LspClient:
         self.stderr = deque(maxlen=30)
         self.diagnostics = {}
         self.configuration = {}
+        self.request_timeout = 20
 
     async def start(self, command, cwd, env):
         self.notifications.clear()
@@ -75,7 +77,7 @@ class LspClient:
     async def notify(self, method, params=None):
         await self.send({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
-    async def request(self, method, params=None, timeout=20):
+    async def request(self, method, params=None, timeout=None):
         self.next_id += 1
         request_id = self.next_id
         future = asyncio.get_running_loop().create_future()
@@ -89,7 +91,9 @@ class LspClient:
                     "params": params or {},
                 }
             )
-            response = await asyncio.wait_for(future, timeout)
+            response = await asyncio.wait_for(
+                future, self.request_timeout if timeout is None else timeout
+            )
             if "error" in response:
                 raise LspError(str(response["error"]))
             return response.get("result")
@@ -254,7 +258,22 @@ class LspBridge:
         backend="delphi",
         settings_file: Path | None = None,
         database: Path | None = None,
+        *,
+        native_restart_attempts: int = 3,
+        native_timeout: float = 20,
+        native_health_interval: float = 30,
     ):
+        if (
+            type(native_restart_attempts) is not int
+            or not 0 <= native_restart_attempts <= 20
+            or not math.isfinite(native_timeout)
+            or native_timeout <= 0
+            or not math.isfinite(native_health_interval)
+            or native_health_interval < 0
+        ):
+            raise ValueError(
+                "native_restart_attempts must be an integer in 0..20; native_timeout must be finite and positive; native_health_interval must be finite and nonnegative"
+            )
         async with self.session_lock:
             await self.close()
             root = root.resolve()
@@ -303,6 +322,12 @@ class LspBridge:
                     str(self.executable),
                     "--state-home",
                     str(self.database(root).parents[1]),
+                    "--native-restart-attempts",
+                    str(native_restart_attempts),
+                    "--native-timeout",
+                    str(native_timeout),
+                    "--native-health-interval",
+                    str(native_health_interval),
                 ]
                 if settings_file:
                     command += ["--settings", str(settings_file.resolve())]
@@ -341,6 +366,10 @@ class LspBridge:
                         "LSP settings contain paths to another RAD Studio version"
                     )
             self.rpc = LspClient()
+            if backend == "hybrid":
+                self.rpc.request_timeout = max(
+                    60, (native_timeout * 2 + 5) * (native_restart_attempts + 1) + 15
+                )
             self.rpc.configuration = config
             env = await asyncio.to_thread(self.toolchain.environment)
             env["DELPHI_LOOKUP_PYTHON"] = sys.executable
@@ -378,6 +407,7 @@ class LspBridge:
                     "capabilities": self.capabilities,
                     "server": initialized.get("serverInfo"),
                     "database": str(database) if database else None,
+                    "request_timeout": self.rpc.request_timeout,
                 }
             except BaseException:
                 await self.close()
@@ -494,13 +524,19 @@ class LspBridge:
             backend: str = "delphi",
             settings_file: str | None = None,
             database: str | None = None,
+            native_restart_attempts: int = 3,
+            native_timeout: float = 20,
+            native_health_interval: float = 30,
         ) -> dict[str, Any]:
-            """Start native DelphiLSP, indexed lookup (project DB), or updated fork hybrid (native semantics plus background project/shared indexes). Hybrid accepts optional IDE-generated settings and reports real native/index status via lsp_index_status."""
+            """Start native DelphiLSP, indexed lookup or supervised hybrid. Hybrid uses IDE settings and restores unsaved buffers within native_restart_attempts (total session budget); native_timeout and native_health_interval are seconds, health 0 disables idle checks. Inspect lsp_index_status for recovery/provenance. Client deadline must exceed returned request_timeout."""
             return await self.connect(
                 Path(workspace),
                 backend,
                 Path(settings_file) if settings_file else None,
                 Path(database) if database else None,
+                native_restart_attempts=native_restart_attempts,
+                native_timeout=native_timeout,
+                native_health_interval=native_health_interval,
             )
 
         @mcp.tool()

@@ -1,0 +1,14 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ProjectGuid>{35CB4ED8-9714-4F95-BA73-87D033EC2AF7}</ProjectGuid>
+    <MainSource>DelphiMcpRsmInspector.dpr</MainSource>
+    <Base>true</Base><Config Condition="'$(Config)'==''">Release</Config>
+    <Platform Condition="'$(Platform)'==''">Win64</Platform><TargetedPlatforms>2</TargetedPlatforms>
+    <AppType>Console</AppType><FrameworkType>None</FrameworkType>
+    <DCC_Namespace>System;Winapi</DCC_Namespace>
+    <DCC_UnitSearchPath>$(WDDelphiToolsRoot)\Projects\DPT\Source;$(WDDelphiToolsRoot)\Lib\mORMot\src;$(WDDelphiToolsRoot)\Lib\mORMot\src\core;$(WDDelphiToolsRoot)\Lib\mORMot\src\crypt;$(WDDelphiToolsRoot)\Lib\mORMot\src\lib</DCC_UnitSearchPath>
+    <DCC_ExeOutput>.mcp-build</DCC_ExeOutput><DCC_DcuOutput>.mcp-build</DCC_DcuOutput>
+  </PropertyGroup>
+  <ItemGroup><DelphiCompile Include="DelphiMcpRsmInspector.dpr"><MainSource>MainSource</MainSource></DelphiCompile></ItemGroup>
+  <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets"/>
+</Project>

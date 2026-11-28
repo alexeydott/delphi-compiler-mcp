@@ -15,6 +15,13 @@ uses
 type
   TDebuggerBridge = class;
 
+  TDataBreakpoint = record
+    Breakpoint: IOTABreakpoint;
+    Address: TOTAAddress;
+    Size: Integer;
+    ProcessId: LongWord;
+  end;
+
   TDebugNotifier = class(TNotifierObject, IOTADebuggerNotifier, IOTADebuggerNotifier90)
   public
     Owner: TDebuggerBridge;
@@ -60,6 +67,10 @@ type
     FLaunchTick: UInt64;
     FAttached, FDetachOnReset: Boolean;
     FPauseBreakpoint: IOTABreakpoint;
+    FDataBreakpoints: TDictionary<string, TDataBreakpoint>;
+    function JsonDataBreakpoint(const Id: string; const Item: TDataBreakpoint): TJSONObject;
+    procedure ForgetDataBreakpoint(const BP: IOTABreakpoint);
+    procedure ClearDataBreakpoints;
     function Handle(const Method: string; P: TJSONObject): TJSONValue;
     function Status: TJSONObject;
     function ProcessRequired(Stopped: Boolean): IOTAProcess;
@@ -98,6 +109,7 @@ begin
   FNotifierIndex := -1;
   FEvalNotifierIndex := -1;
   FEvents := TObjectList<TJSONObject>.Create(True);
+  FDataBreakpoints := TDictionary<string, TDataBreakpoint>.Create;
   if not Supports(BorlandIDEServices, IOTADebuggerServices, FServices) then
     raise Exception.Create('IOTADebuggerServices unavailable');
   FRoot := ExcludeTrailingPathDelimiter(ExpandFileName(ExtractFilePath(ParamStr(0)) + '..'));
@@ -161,6 +173,8 @@ begin
   FNotifier := nil;
   ClearEvalThread;
   ClearPauseBreakpoint;
+  ClearDataBreakpoints;
+  FDataBreakpoints.Free;
   FRpc.Free;
   if (FDiscovery <> '') and TFile.Exists(FDiscovery) then TFile.Delete(FDiscovery);
   FEvaluation.Free;
@@ -196,6 +210,40 @@ begin
   if FPauseBreakpoint = nil then Exit;
   FServices.RemoveBreakpoint(FPauseBreakpoint);
   FPauseBreakpoint := nil;
+end;
+
+procedure TDebuggerBridge.ForgetDataBreakpoint(const BP: IOTABreakpoint);
+var Item: TPair<string, TDataBreakpoint>;
+  Left, Right: IUnknown;
+begin
+  Supports(BP, IUnknown, Left);
+  for Item in FDataBreakpoints do
+  begin
+    Supports(Item.Value.Breakpoint, IUnknown, Right);
+    if Left = Right then
+    begin
+      FDataBreakpoints.Remove(Item.Key);
+      Exit;
+    end;
+  end;
+end;
+
+procedure TDebuggerBridge.ClearDataBreakpoints;
+var Item: TPair<string, TDataBreakpoint>;
+begin
+  if (FDataBreakpoints = nil) or (FServices = nil) then Exit;
+  for Item in FDataBreakpoints.ToArray do
+    FServices.RemoveBreakpoint(Item.Value.Breakpoint);
+  FDataBreakpoints.Clear;
+end;
+
+function TDebuggerBridge.JsonDataBreakpoint(const Id: string; const Item: TDataBreakpoint): TJSONObject;
+begin
+  Result := JsonBreakpoint(Item.Breakpoint);
+  Result.AddPair('id', Id).AddPair('address', '0x' + IntToHex(Item.Address, 16))
+    .AddPair('size', TJSONNumber.Create(Item.Size))
+    .AddPair('process_id', TJSONNumber.Create(Item.ProcessId))
+    .AddPair('access', 'write');
 end;
 
 function TDebuggerBridge.RunPauseHelper(const Arguments: string): TJSONObject;
@@ -347,6 +395,7 @@ begin
     .Add('evaluate').Add('deferred_evaluate').Add('events');
   Result.AddPair('capabilities', Caps);
   Caps.Add('pause');
+  Caps.Add('data_breakpoints');
   Result.AddPair('pause_pending', TJSONBool.Create(FPauseBreakpoint <> nil));
   if (P <> nil) and not (P.ProcessState in [psNothing, psTerminated, psNoProcess]) then
   begin
@@ -442,8 +491,44 @@ var
   Editors: IOTAEditorServices;
   EditActions: IOTAEditActions;
   PM: IOTAProcessModule;
+  Data: TDataBreakpoint;
+  DataPair: TPair<string, TDataBreakpoint>;
+  DataId, AddressText: string;
+  DataGuid: TGUID;
+  View: IOTAEditView;
+  EditPos: TOTAEditPos;
+  Identity, OwnedIdentity: IUnknown;
+  IsOwned: Boolean;
 begin
   if Method = 'debug/status' then Exit(Status);
+  if Method = 'debug/openUnit' then
+  begin
+    FileName := P.GetValue<string>('file', '');
+    Line := P.GetValue<Integer>('line', 1);
+    if not TFile.Exists(FileName) or (Line < 1) then raise Exception.Create('Require an existing file and positive line');
+    Expr := LowerCase(ExtractFileExt(FileName));
+    if (Expr <> '.pas') and (Expr <> '.pp') and (Expr <> '.inc') and
+      (Expr <> '.dpr') and (Expr <> '.dpk') then raise Exception.Create('Only Pascal source files can be opened');
+    if (Expr = '.dpr') or (Expr = '.dpk') then
+    begin
+      Project := GetActiveProject;
+      if (Project <> nil) and not SameFileName(ChangeFileExt(Project.FileName, ''), ChangeFileExt(FileName, '')) then
+        raise Exception.Create('Refusing to replace another active project while opening a program/package');
+    end;
+    if not Supports(BorlandIDEServices, IOTAActionServices, Actions) or
+      not Supports(BorlandIDEServices, IOTAEditorServices, Editors) then
+      raise Exception.Create('IDE editor services unavailable');
+    if not Actions.OpenFile(FileName) then raise Exception.Create('IDE refused to open unit');
+    View := Editors.TopView;
+    if (View = nil) or not SameFileName(View.Buffer.FileName, FileName) then
+      raise Exception.Create('Requested unit is not the active editor; inspect IDE state');
+    EditPos.Line := Line;
+    EditPos.Col := 1;
+    View.CursorPos := EditPos;
+    View.Center(Line, 1);
+    Exit(TJSONObject.Create.AddPair('file', View.Buffer.FileName)
+      .AddPair('line', TJSONNumber.Create(View.CursorPos.Line)).AddPair('backend', 'ToolsAPI'));
+  end;
   if Method = 'debug/pollEvents' then
   begin
     After := P.GetValue<Int64>('after', 0);
@@ -467,6 +552,88 @@ begin
     A := TJSONArray.Create;
     for I := 0 to FServices.SourceBkptCount - 1 do A.AddElement(JsonBreakpoint(FServices.SourceBkpts[I]));
     Exit(TJSONObject.Create.AddPair('breakpoints', A));
+  end;
+  if Method = 'debug/listDataBreakpoints' then
+  begin
+    A := TJSONArray.Create;
+    for DataPair in FDataBreakpoints do
+      A.AddElement(JsonDataBreakpoint(DataPair.Key, DataPair.Value));
+    Exit(TJSONObject.Create.AddPair('breakpoints', A));
+  end;
+  if Method = 'debug/removeDataBreakpoint' then
+  begin
+    ProcessRequired(True);
+    DataId := P.GetValue<string>('id', '');
+    if not FDataBreakpoints.TryGetValue(DataId, Data) then
+      raise Exception.Create('Owned data breakpoint not found');
+    FServices.RemoveBreakpoint(Data.Breakpoint);
+    FDataBreakpoints.Remove(DataId);
+    Exit(TJSONObject.Create.AddPair('removed', TJSONBool.Create(True)));
+  end;
+  if Method = 'debug/setDataBreakpoint' then
+  begin
+    Proc := ProcessRequired(True);
+    AddressText := P.GetValue<string>('address', '');
+    if not AddressText.StartsWith('0x') then
+      raise Exception.Create('Address must be a 0x-prefixed hexadecimal string');
+    if not TryStrToUInt64('$' + Copy(AddressText, 3, MaxInt), Data.Address) or (Data.Address = 0) then
+      raise Exception.Create('Invalid memory address');
+    Data.Size := P.GetValue<Integer>('size', 4);
+    if not (Data.Size in [1, 2, 4, 8]) or (Data.Address mod UInt64(Data.Size) <> 0) then
+      raise Exception.Create('Data breakpoint requires size 1, 2, 4 or 8 and a naturally aligned address');
+    if not (Proc.GetProcessType in [optWin32, optWin64, optWin64x]) then
+      raise Exception.Create('Data breakpoints are supported for Windows x86/x64 targets only');
+    if (Proc.GetProcessType = optWin32) and ((Data.Size = 8) or (Data.Address > High(LongWord))) then
+      raise Exception.Create('Win32 data breakpoint requires a 32-bit address and size at most 4');
+    if P.GetValue<string>('access', 'write') <> 'write' then
+      raise Exception.Create('Only write access is supported; pure read watchpoints are not exposed');
+    if P.GetValue<Integer>('pass_count', 0) < 0 then raise Exception.Create('pass_count must be nonnegative');
+    if Length(P.GetValue<string>('condition', '')) > 8192 then raise Exception.Create('Condition is too long');
+    try
+      Count := Proc.ReadProcessMemory(Data.Address, Data.Size, Buffer[0]);
+    except
+      raise Exception.Create('Memory range is not readable in this debuggee');
+    end;
+    if Count <> Data.Size then raise Exception.Create('Memory range is not readable in this debuggee');
+    // Hardware slots are shared with IDE/user breakpoints; never evict one.
+    for DataPair in FDataBreakpoints do
+      if DataPair.Value.Address = Data.Address then
+        raise Exception.Create('An existing data breakpoint occupies this address; preserving it');
+    Count := 0;
+    for I := 0 to FServices.AddressBkptCount - 1 do
+      if FServices.AddressBkpts[I].AccessType <> atExecute then
+      begin
+        Supports(FServices.AddressBkpts[I], IUnknown, Identity);
+        IsOwned := False;
+        for DataPair in FDataBreakpoints do
+        begin
+          Supports(DataPair.Value.Breakpoint, IUnknown, OwnedIdentity);
+          if Identity = OwnedIdentity then IsOwned := True;
+        end;
+        if not IsOwned and (FServices.AddressBkpts[I].AddressInProcess(Proc) = 0) and
+          (FServices.AddressBkpts[I].Address = 0) then
+          raise Exception.Create('An IDE data breakpoint has no stable address; preserving it without creating a possible duplicate');
+        if (FServices.AddressBkpts[I].AddressInProcess(Proc) = Data.Address) or
+          (FServices.AddressBkpts[I].Address = Data.Address) then
+          raise Exception.Create('An existing data breakpoint occupies this address; preserving it');
+        Inc(Count);
+      end;
+    if Count >= 4 then raise Exception.Create('Hardware data breakpoint slots are exhausted');
+    Data.Breakpoint := FServices.NewAddressBreakpoint(Data.Address, Data.Size, atWrite, Proc);
+    if Data.Breakpoint = nil then raise Exception.Create('IDE refused data breakpoint');
+    try
+      Data.Breakpoint.Expression := P.GetValue<string>('condition', '');
+      Data.Breakpoint.PassCount := P.GetValue<Integer>('pass_count', 0);
+      Data.Breakpoint.Enabled := P.GetValue<Boolean>('enabled', True);
+      Data.ProcessId := Proc.OSProcessId;
+      CreateGUID(DataGuid);
+      DataId := GUIDToString(DataGuid);
+      FDataBreakpoints.Add(DataId, Data);
+      Exit(JsonDataBreakpoint(DataId, Data));
+    except
+      FServices.RemoveBreakpoint(Data.Breakpoint);
+      raise;
+    end;
   end;
   if (Method = 'debug/setBreakpoint') or (Method = 'debug/removeBreakpoint') then
   begin
@@ -626,6 +793,7 @@ begin
     Proc := ProcessRequired(False);
     ClearEvalThread;
     ClearPauseBreakpoint;
+    ClearDataBreakpoints;
     if (Method = 'debug/detach') or (FAttached and FDetachOnReset) then Proc.Detach
     else Proc.Terminate;
   end
@@ -661,6 +829,7 @@ begin
   begin
     Owner.FLaunchRequested := False;
     Owner.ClearEvalThread;
+    Owner.ClearDataBreakpoints;
     // ToolsAPI does not supply an exit code here. Do not fabricate success.
     Owner.Event('debug/exited', TJSONObject.Create);
   end;
@@ -677,6 +846,7 @@ begin
 end;
 procedure TDebugNotifier.BreakpointDeleted(const Breakpoint: IOTABreakpoint);
 begin
+  if Owner <> nil then Owner.ForgetDataBreakpoint(Breakpoint);
 end;
 procedure TDebugNotifier.BreakpointChanged(const Breakpoint: IOTABreakpoint);
 begin

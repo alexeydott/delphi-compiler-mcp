@@ -56,3 +56,14 @@ The CLI also had an unreachable third transport path after argparse had restrict
 SCM acceptance is separate and elevated: prepare/run `scripts/test_scm.py` as described in [INSTALL_RU.md](INSTALL_RU.md). `--scm-results <file>` validates a previously completed report; it does **not** rerun SCM or claim fresh elevation. Keep its provenance/date distinct from the current Python/native/IDE run.
 
 Reports are in ignored `tests/artifacts`: `pytest.xml`, `native-Win32.xml`, `native-Win64.xml`, `coverage.json`, `live-debug.json`, `gui-debug-results.json`, `eurekalog-results.json`, `test-run.json`, and full logs. See [VALIDATION.md](VALIDATION.md) for the measured acceptance result and remaining external/platform limits.
+
+
+## DPT, RsmDesk and data-breakpoint acceptance
+
+`test_dpt.py` compiles actual DCUs/PE fixtures, runs vendor queries and positive/negative Lint assertions, checks empty/error results and verifies source preservation. `test_dpt_ci.py` builds/runs Win32/Win64 targets with independently checked Windows argv, working directory and exit code 7; detached PID identity and cooperative shutdown are verified. A compiler error must not launch a stale EXE. Controlled registry/export failures retain incomplete payloads and reject missing artifacts; the separate real export report records the source installation and required files, without importing it.
+
+`test_rsm.py` compiles Win32/Win64 fixtures, reads their real sidecars through RsmDesk's reader, checks known local/member names, all public collections and nested paging. Boundary cases cover missing/malformed symbols, backend failure, invalid/unexpected JSON, timeout and mid-read module changes. This is native inspector functional acceptance, not vendor GUI acceptance or Pascal line coverage.
+
+`test_protocol.py` exercises URL escaping, file/member ambiguity, profile selection, startup discovery, authentication failures and timeouts. Actual Windows shell activation was separately checked against the owned IDE. `test_codex_config.py` verifies atomic TOML changes and preservation of unrelated entries/comments/larger timeouts.
+
+`scripts/test_data_breakpoints.py` uses the actual IDE in both target architectures: conditions, repeated-value writes, pointer slots, four hardware slots, disabled/pass-count configuration, native guards, UInt64 addresses above 4 GiB and cleanup on stop/natural exit. `debug_open_unit` verifies the actual editor file/line. The combined IDE runner executes this script after live_debug; a handshake alone cannot satisfy it.
