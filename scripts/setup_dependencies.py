@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import uuid
 from pathlib import Path
 
 from delphi_mcp_server.eurekalog import pe_platform
@@ -14,8 +15,8 @@ from delphi_mcp_server.toolchain import Toolchain, run_process
 
 SOURCES = {
     "lookup": (
-        "https://github.com/JavierusTk/delphi-lookup",
-        "fac44ec72ac8cebcd07b9cad55f521c3babec5a2",
+        "https://github.com/alexeydott/delphi-lookup",
+        "main",
     ),
     "autopilot": (
         "https://github.com/GabrielOnDelphi/Autopilot-for-Delphi",
@@ -39,8 +40,42 @@ def first_complete(candidates, files):
     )
 
 
-async def checkout(name, managed, offline, env):
+async def resolved_revision(name, managed, offline, env):
     url, revision = SOURCES[name]
+    if re.fullmatch(r"[0-9a-f]{40}", revision):
+        return revision
+    lock = managed / "source-lock.json"
+    entries = json.loads(lock.read_text(encoding="utf-8")) if lock.exists() else {}
+    if offline:
+        entry = entries.get(name, {})
+        if (
+            entry.get("url") != url
+            or entry.get("ref") != revision
+            or not re.fullmatch(r"[0-9a-f]{40}", entry.get("commit", ""))
+        ):
+            raise RuntimeError(
+                f"Offline: missing resolved {name} {revision}; obtain it from {url}"
+            )
+        return entry["commit"]
+    code, output = await run_process(
+        [shutil.which("git") or "git", "ls-remote", url, "refs/heads/" + revision],
+        managed,
+        env,
+        60,
+    )
+    commit = output.split()[0] if output.split() else ""
+    if code or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise RuntimeError(f"Cannot resolve {name} {revision}: {output[-1000:]}")
+    entries[name] = {"url": url, "ref": revision, "commit": commit}
+    temporary = lock.with_name(lock.name + "." + uuid.uuid4().hex + ".tmp")
+    temporary.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+    temporary.replace(lock)
+    return commit
+
+
+async def checkout(name, managed, offline, env):
+    url, _ = SOURCES[name]
+    revision = await resolved_revision(name, managed, offline, env)
     folder = managed / "sources" / (name + "-" + revision[:12])
     git = shutil.which("git")
     if not git:
@@ -66,6 +101,7 @@ async def checkout(name, managed, offline, env):
         ["-C", str(folder), "remote", "add", "origin", url],
         ["-C", str(folder), "fetch", "--depth=1", "origin", revision],
         ["-C", str(folder), "checkout", "--detach", revision],
+        ["-C", str(folder), "submodule", "update", "--init", "--recursive"],
     ):
         code, output = await run_process([git, *arguments], managed, env, 180)
         if code:
@@ -169,19 +205,42 @@ async def configure(args):
     if args.autopilot_exe and not args.autopilot_exe.is_file():
         raise ValueError("Explicit Autopilot executable does not exist")
     try:
+        acquisition = "existing"
+        source_revision = None
         if not lookup:
             source = await checkout("lookup", managed, args.offline, env)
-            lookup = managed / "bin" / ("lookup-" + key)
-            for project in ("delphi-lookup", "delphi-indexer", "delphi-lsp-server"):
-                await build(toolchain, source / (project + ".dproj"), lookup, "Win64")
-            for name in ("sqlite3.dll", "vec0.dll"):
-                shutil.copy2(source / "bin" / name, lookup / name)
+            acquisition = "managed_build"
+            code, revision = await run_process(
+                [shutil.which("git") or "git", "-C", str(source), "rev-parse", "HEAD"],
+                managed,
+                env,
+                20,
+            )
+            if code or not re.fullmatch(r"[0-9a-f]{40}", revision.strip()):
+                raise RuntimeError("Cannot identify managed lookup source revision")
+            source_revision = revision.strip()
+            lookup = managed / "bin" / ("lookup-" + key + "-" + source_revision[:12])
+            if not first_complete([lookup], files):
+                for project in ("delphi-lookup", "delphi-indexer", "delphi-lsp-server"):
+                    await build(
+                        toolchain, source / (project + ".dproj"), lookup, "Win64"
+                    )
+                for name in ("sqlite3.dll", "vec0.dll"):
+                    shutil.copy2(source / "bin" / name, lookup / name)
+                if (source / "LSP/delphi_lsp.py").is_file():
+                    (lookup / "LSP").mkdir(exist_ok=True)
+                    for python_file in (source / "LSP").glob("*.py"):
+                        shutil.copy2(python_file, lookup / "LSP" / python_file.name)
         assert first_complete([lookup], files)
         assert all(pe_platform(lookup / name) == "Win64" for name in files[:3])
         components["lookup"] = {
             "status": "ready",
             "home": str(lookup),
             "library_database": str(lookup / "delphi_symbols.db"),
+            "hybrid_available": (lookup / "LSP/delphi_lsp.py").is_file(),
+            "source": SOURCES["lookup"][0],
+            "acquisition": acquisition,
+            "source_revision": source_revision,
         }
         database = lookup / "delphi_symbols.db"
         command = [
@@ -230,12 +289,13 @@ async def configure(args):
         )
         if not executable.is_file():
             output = managed / "bin" / ("autopilot-" + key)
-            await build(
-                toolchain,
-                pilot_source / "Source/McpServer/Autopilot.Mcp.dproj",
-                output,
-                "Win32",
-            )
+            if not (output / "Autopilot.Mcp.exe").is_file():
+                await build(
+                    toolchain,
+                    pilot_source / "Source/McpServer/Autopilot.Mcp.dproj",
+                    output,
+                    "Win32",
+                )
             executable = output / "Autopilot.Mcp.exe"
         assert executable.is_file()
         components["autopilot"] = {
@@ -297,6 +357,9 @@ async def configure(args):
         name: {"url": url, "revision": revision}
         for name, (url, revision) in SOURCES.items()
     }
+    lock = managed / "source-lock.json"
+    if lock.is_file():
+        report["resolved_sources"] = json.loads(lock.read_text(encoding="utf-8"))
     destination = args.output or managed / ("dependencies-" + key + ".json")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(report, indent=2), encoding="utf-8")

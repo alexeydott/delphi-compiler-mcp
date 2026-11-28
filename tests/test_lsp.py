@@ -133,8 +133,16 @@ async def test_real_lookup_lsp_project_symbols_and_definition(project):
         assert symbols and "AddValues" in json.dumps(symbols), symbols
         definition = await b.at("definition", root / "Main.dpr", 5, 14)
         assert definition and "MathUnit.pas" in json.dumps(definition), definition
-        with pytest.raises(LspError, match="unsaved"):
-            await b.open(root / "MathUnit.pas", "changed unsaved text")
+        original = (root / "MathUnit.pas").read_text()
+        if info["capabilities"].get("textDocumentSync"):
+            document = await b.open(
+                root / "MathUnit.pas", original + "\n// unsaved text"
+            )
+            assert "unsaved text" in document["text"]
+            assert (root / "MathUnit.pas").read_text() == original
+        else:
+            with pytest.raises(LspError, match="unsaved"):
+                await b.open(root / "MathUnit.pas", "changed unsaved text")
     finally:
         await b.close()
 

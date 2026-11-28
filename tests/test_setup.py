@@ -70,14 +70,53 @@ async def test_offline_checkout_never_creates_partial_sources(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_managed_checkout_refuses_unrelated_existing_directory(tmp_path):
-    revision = setup.SOURCES["lookup"][1]
+async def test_managed_checkout_refuses_unrelated_existing_directory(
+    tmp_path, monkeypatch
+):
+    revision = "a" * 40
+    monkeypatch.setitem(setup.SOURCES, "lookup", (setup.SOURCES["lookup"][0], revision))
     source = tmp_path / "sources" / ("lookup-" + revision[:12])
     source.mkdir(parents=True)
     (source / "keep.txt").write_text("preserve")
     with pytest.raises(RuntimeError, match="Preserving unexpected"):
         await setup.checkout("lookup", tmp_path, False, dict(os.environ))
     assert (source / "keep.txt").read_text() == "preserve"
+
+
+@pytest.mark.asyncio
+async def test_lookup_main_is_resolved_once_to_an_immutable_recorded_commit(
+    tmp_path, monkeypatch
+):
+    import json
+
+    revision = "a" * 40
+    remote = AsyncMock(return_value=(0, revision + "\trefs/heads/main\n"))
+    monkeypatch.setattr(setup, "run_process", remote)
+    assert await setup.resolved_revision("lookup", tmp_path, False, {}) == revision
+    assert await setup.resolved_revision("lookup", tmp_path, True, {}) == revision
+    remote.assert_awaited_once()
+    entry = json.loads((tmp_path / "source-lock.json").read_text())["lookup"]
+    assert entry == {
+        "url": "https://github.com/alexeydott/delphi-lookup",
+        "ref": "main",
+        "commit": revision,
+    }
+
+
+@pytest.mark.asyncio
+async def test_lookup_resolution_failure_preserves_previous_source_lock(
+    tmp_path, monkeypatch
+):
+    lock = tmp_path / "source-lock.json"
+    lock.write_text("{}")
+    monkeypatch.setattr(
+        setup, "run_process", AsyncMock(return_value=(1, "remote failure"))
+    )
+    with pytest.raises(RuntimeError, match="Cannot resolve"):
+        await setup.resolved_revision("lookup", tmp_path, False, {})
+    assert lock.read_text() == "{}"
+    with pytest.raises(RuntimeError, match="Offline"):
+        await setup.resolved_revision("lookup", tmp_path, True, {})
 
 
 @pytest.mark.asyncio

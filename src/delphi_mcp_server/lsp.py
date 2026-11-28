@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -259,8 +260,8 @@ class LspBridge:
             root = root.resolve()
             if not root.is_dir():
                 raise ValueError("Workspace directory not found")
-            if backend not in ("delphi", "lookup"):
-                raise ValueError("backend must be delphi or lookup")
+            if backend not in ("delphi", "lookup", "hybrid"):
+                raise ValueError("backend must be delphi, lookup or hybrid")
             command = [str(self.executable)]
             config = {}
             if backend == "lookup":
@@ -274,6 +275,37 @@ class LspBridge:
                     "--database",
                     str(database),
                 ]
+            elif backend == "hybrid":
+                if sys.version_info < (3, 11):
+                    raise ValueError("Hybrid lookup requires Python 3.11 or newer")
+                launcher = self.lookup_home / "delphi-lsp-server.exe"
+                if (
+                    not launcher.is_file()
+                    or not (self.lookup_home / "LSP/delphi_lsp.py").is_file()
+                ):
+                    raise ValueError(
+                        "Hybrid lookup requires the updated alexeydott/delphi-lookup installation including LSP Python files"
+                    )
+                if not self.executable.is_relative_to(self.toolchain.root):
+                    raise ValueError(
+                        "Native DelphiLSP must belong to the selected Delphi installation"
+                    )
+                command = [
+                    str(launcher),
+                    "--hybrid",
+                    "--lookup-home",
+                    str(self.lookup_home),
+                    "--database",
+                    str(database or self.lookup_home / "delphi_symbols.db"),
+                    "--delphi-root",
+                    str(self.toolchain.root),
+                    "--native-lsp",
+                    str(self.executable),
+                    "--state-home",
+                    str(self.database(root).parents[1]),
+                ]
+                if settings_file:
+                    command += ["--settings", str(settings_file.resolve())]
             else:
                 if not self.executable.is_relative_to(self.toolchain.root):
                     raise ValueError(
@@ -310,9 +342,9 @@ class LspBridge:
                     )
             self.rpc = LspClient()
             self.rpc.configuration = config
-            await self.rpc.start(
-                command, root, await asyncio.to_thread(self.toolchain.environment)
-            )
+            env = await asyncio.to_thread(self.toolchain.environment)
+            env["DELPHI_LOOKUP_PYTHON"] = sys.executable
+            await self.rpc.start(command, root, env)
             try:
                 initialized = await self.rpc.request(
                     "initialize",
@@ -398,7 +430,7 @@ class LspBridge:
                 )
         elif text != source_text(file):
             raise LspError(
-                "Lookup backend reads disk/index and cannot use unsaved text"
+                "Connected backend does not advertise text synchronization; cannot use unsaved text"
             )
         self.documents[uri] = doc
         return doc
@@ -416,14 +448,34 @@ class LspBridge:
         return doc
 
     async def at(self, method, file: Path, line: int, character: int):
+        return (await self.positioned(method, file, line, character))["result"]
+
+    async def positioned(self, method, file: Path, line: int, character: int):
         doc = await self.position(file, line, character)
-        return await self.rpc.request(
-            "textDocument/" + method,
+        return await self.navigation(
+            method,
             {
                 "textDocument": {"uri": doc["uri"]},
                 "position": {"line": line, "character": character},
             },
         )
+
+    async def navigation(self, method, params):
+        if self.backend == "hybrid":
+            value = await self.rpc.request(
+                "delphi/navigation",
+                {"method": "textDocument/" + method, "params": params},
+            )
+            return {
+                "result": value["result"],
+                "provenance": value["backend"],
+                "approximate": value["approximate"],
+            }
+        return {
+            "result": await self.rpc.request("textDocument/" + method, params),
+            "provenance": "native" if self.backend == "delphi" else "index",
+            "approximate": self.backend != "delphi",
+        }
 
     def register_tools(self, mcp):
         @mcp.tool()
@@ -443,7 +495,7 @@ class LspBridge:
             settings_file: str | None = None,
             database: str | None = None,
         ) -> dict[str, Any]:
-            """Start isolated native DelphiLSP (requires IDE-generated .delphilsp.json) or indexed lookup LSP (requires project DB). Reports actual capabilities; no automatic downgrade."""
+            """Start native DelphiLSP, indexed lookup (project DB), or updated fork hybrid (native semantics plus background project/shared indexes). Hybrid accepts optional IDE-generated settings and reports real native/index status via lsp_index_status."""
             return await self.connect(
                 Path(workspace),
                 backend,
@@ -472,6 +524,7 @@ class LspBridge:
             ("lsp_hover", "hover", "hoverProvider"),
             ("lsp_completion", "completion", "completionProvider"),
             ("lsp_signature_help", "signatureHelp", "signatureHelpProvider"),
+            ("lsp_type_definition", "typeDefinition", "typeDefinitionProvider"),
         ]:
 
             def make_query(method, cap):
@@ -482,12 +535,12 @@ class LspBridge:
                             "backend": self.backend,
                             "capability": cap,
                         }
-                    result = await self.at(method, Path(file), line, character)
+                    result = await self.positioned(method, Path(file), line, character)
                     return {
                         "supported": True,
                         "backend": self.backend,
                         "workspace": str(self.workspace),
-                        "result": result,
+                        **result,
                     }
 
                 return query
@@ -510,8 +563,8 @@ class LspBridge:
             return {
                 "supported": True,
                 "backend": self.backend,
-                "result": await self.rpc.request(
-                    "textDocument/documentSymbol", {"textDocument": {"uri": doc["uri"]}}
+                **await self.navigation(
+                    "documentSymbol", {"textDocument": {"uri": doc["uri"]}}
                 ),
             }
 
@@ -546,8 +599,8 @@ class LspBridge:
                     "alternative": "Use lookup references plus rg and verify each candidate definition; native DelphiLSP does not advertise references.",
                 }
             doc = await self.position(Path(file), line, character)
-            result = await self.rpc.request(
-                "textDocument/references",
+            result = await self.navigation(
+                "references",
                 {
                     "textDocument": {"uri": doc["uri"]},
                     "position": {"line": line, "character": character},
@@ -558,9 +611,51 @@ class LspBridge:
                 "supported": True,
                 "backend": self.backend,
                 "semantics": "indexed_candidates"
-                if self.backend == "lookup"
+                if result["approximate"]
                 else "backend_references",
-                "result": result,
+                **result,
+            }
+
+        @mcp.tool()
+        async def lsp_search_identifiers(
+            query: str, scope: str = "all", limit: int = 100
+        ) -> dict[str, Any]:
+            """Hybrid identifier candidates in project, index (shared libraries), or all. Empty query enumerates a bounded set. This is index search, not semantic binding."""
+            if scope not in ("project", "index", "all") or not 1 <= limit <= 500:
+                raise ValueError("scope must be project/index/all and limit 1..500")
+            if self.backend != "hybrid":
+                return {"supported": False, "backend": self.backend}
+            return {
+                "supported": True,
+                "backend": "hybrid",
+                "provenance": "index",
+                "approximate": True,
+                "result": await self.rpc.request(
+                    "delphi/searchIdentifiers",
+                    {"query": query, "scope": scope, "limit": limit},
+                ),
+            }
+
+        @mcp.tool()
+        async def lsp_index_status() -> dict[str, Any]:
+            """Hybrid native availability/reason, actual native capabilities, background project-index progress/errors and read-only shared DB status."""
+            if self.backend != "hybrid":
+                return {"supported": False, "backend": self.backend}
+            return {
+                "supported": True,
+                "backend": "hybrid",
+                "status": await self.rpc.request("delphi/indexStatus"),
+            }
+
+        @mcp.tool()
+        async def lsp_reindex(force: bool = False) -> dict[str, Any]:
+            """Schedule only hybrid isolated project indexes after external edits/branch switch. Use force after include/define changes. Never writes shared libraries or source files."""
+            if self.backend != "hybrid":
+                return {"supported": False, "backend": self.backend}
+            return {
+                "supported": True,
+                "backend": "hybrid",
+                "status": await self.rpc.request("delphi/reindex", {"force": force}),
             }
 
         @mcp.tool()
