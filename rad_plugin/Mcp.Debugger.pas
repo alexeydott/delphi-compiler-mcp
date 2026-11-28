@@ -1,0 +1,608 @@
+unit Mcp.Debugger;
+
+interface
+
+procedure Register;
+
+implementation
+
+uses
+  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils,
+  System.Win.Registry,
+  System.JSON, System.TypInfo, System.Generics.Collections,
+    ToolsAPI, CommonOptionStrs, Mcp.JsonRpc;
+
+type
+  TDebuggerBridge = class;
+
+  TDebugNotifier = class(TNotifierObject, IOTADebuggerNotifier, IOTADebuggerNotifier90)
+  public
+    Owner: TDebuggerBridge;
+    procedure ProcessCreated(const Process: IOTAProcess);
+    procedure ProcessDestroyed(const Process: IOTAProcess);
+    procedure BreakpointAdded(const Breakpoint: IOTABreakpoint);
+    procedure BreakpointDeleted(const Breakpoint: IOTABreakpoint);
+    procedure BreakpointChanged(const Breakpoint: IOTABreakpoint);
+    procedure CurrentProcessChanged(const Process: IOTAProcess);
+    procedure ProcessStateChanged(const Process: IOTAProcess);
+    function BeforeProgramLaunch(const Project: IOTAProject): Boolean;
+    procedure ProcessMemoryChanged;
+  end;
+
+  TEvalNotifier = class(TNotifierObject, IOTAThreadNotifier, IOTAThreadNotifier160)
+  public
+    Owner: TDebuggerBridge;
+    procedure ThreadNotify(Reason: TOTANotifyReason);
+    procedure EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
+      ResultAddress, ResultSize: LongWord; ReturnCode: Integer); overload;
+    procedure EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
+      ResultAddress: TOTAAddress; ResultSize: LongWord; ReturnCode: Integer); overload;
+    procedure ModifyComplete(const ExprStr, ResultStr: string; ReturnCode: Integer);
+  end;
+
+  TDebuggerBridge = class
+  private
+    FRpc: TJsonRpcServer;
+    FServices: IOTADebuggerServices;
+    FNotifier: IOTADebuggerNotifier;
+    FNotifierObject: TDebugNotifier;
+    FNotifierIndex: Integer;
+    FRoot, FDiscovery: string;
+    FEvents: TObjectList<TJSONObject>;
+    FEventId: Int64;
+    FEvalThread: IOTAThread;
+    FEvalNotifier: IOTAThreadNotifier;
+    FEvalNotifierObject: TEvalNotifier;
+    FEvalNotifierIndex, FEvalId: Integer;
+    FEvaluation: TJSONObject;
+    FPending: Boolean;
+    FLaunchRequested: Boolean;
+    FLaunchTick: UInt64;
+    FAttached, FDetachOnReset: Boolean;
+    function Handle(const Method: string; P: TJSONObject): TJSONValue;
+    function Status: TJSONObject;
+    function ProcessRequired(Stopped: Boolean): IOTAProcess;
+    function ThreadRequired(Id: LongWord): IOTAThread;
+    function JsonThread(const Thread: IOTAThread): TJSONObject;
+    function JsonBreakpoint(const BP: IOTABreakpoint): TJSONObject;
+    function FindBreakpoint(const FileName: string; Line: Integer): IOTABreakpoint;
+    procedure ClearEvalThread;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Event(const Kind: string; Data: TJSONObject);
+    procedure EvaluationComplete(const Value: string; Address: TOTAAddress;
+      Size: LongWord; CanModify: Boolean; ReturnCode: Integer);
+  end;
+
+var Bridge: TDebuggerBridge;
+
+function ProcessState(const P: IOTAProcess): string;
+const Names: array[TOTAProcessState] of string = ('nothing', 'running', 'stopping',
+  'stopped', 'fault', 'resuming_fault', 'terminated', 'exception', 'no_process');
+begin
+  if P = nil then Exit('no_process');
+  Result := Names[P.ProcessState];
+end;
+
+constructor TDebuggerBridge.Create;
+var G: TGUID; Token, Directory: string; Info: TJSONObject; Registry: TRegistry;
+  Expanded: array[0..32767] of Char;
+begin
+  inherited;
+  FNotifierIndex := -1;
+  FEvalNotifierIndex := -1;
+  FEvents := TObjectList<TJSONObject>.Create(True);
+  if not Supports(BorlandIDEServices, IOTADebuggerServices, FServices) then
+    raise Exception.Create('IOTADebuggerServices unavailable');
+  FRoot := ExcludeTrailingPathDelimiter(ExpandFileName(ExtractFilePath(ParamStr(0)) + '..'));
+  Directory := GetEnvironmentVariable('DELPHI_MCP_BRIDGE_DIR');
+  if Directory = '' then
+  begin
+    Registry := TRegistry.Create(KEY_READ);
+    try
+      Registry.RootKey := HKEY_CURRENT_USER;
+      if Registry.OpenKeyReadOnly('Software\DelphiCompilerMCP\' + ExtractFileName(FRoot)) and
+        Registry.ValueExists('BridgeDirectory') then Directory := Registry.ReadString('BridgeDirectory');
+    finally
+      Registry.Free;
+    end;
+  end;
+  if Directory = '' then
+    Directory := TPath.Combine(GetEnvironmentVariable('LOCALAPPDATA'), 'delphi-compiler-mcp\bridges');
+  if ExpandEnvironmentStrings(PChar(Directory), @Expanded[0], Length(Expanded)) > Cardinal(Length(Expanded)) then
+    raise Exception.Create('Bridge directory expansion is too long');
+  Directory := PChar(@Expanded[0]);
+  if TPath.IsRelativePath(Directory) then raise Exception.Create('Bridge directory must be absolute');
+  FDiscovery := ExpandFileName(Directory);
+  ForceDirectories(FDiscovery);
+  FDiscovery := TPath.Combine(FDiscovery, IntToStr(GetCurrentProcessId) + '.json');
+  CreateGUID(G);
+  Token := GUIDToString(G);
+  CreateGUID(G);
+  Token := Token + GUIDToString(G);
+  FRpc := TJsonRpcServer.Create(Token,
+    function(const Method: string; Params: TJSONObject): TJSONValue
+    begin
+      Result := Handle(Method, Params);
+    end);
+  FRpc.Start;
+  FNotifierObject := TDebugNotifier.Create;
+  FNotifierObject.Owner := Self;
+  FNotifier := FNotifierObject;
+  FNotifierIndex := FServices.AddNotifier(FNotifier);
+  Info := TJSONObject.Create;
+  try
+    Info.AddPair('protocol', TJSONNumber.Create(1));
+    Info.AddPair('pid', TJSONNumber.Create(GetCurrentProcessId));
+    Info.AddPair('delphi_root', FRoot);
+    Info.AddPair('ide_path', ParamStr(0));
+    Info.AddPair('host', '127.0.0.1');
+    Info.AddPair('port', TJSONNumber.Create(FRpc.Port));
+    Info.AddPair('token', Token);
+    TFile.WriteAllText(FDiscovery + '.tmp', Info.ToJSON, TEncoding.UTF8);
+    if TFile.Exists(FDiscovery) then TFile.Delete(FDiscovery);
+    TFile.Move(FDiscovery + '.tmp', FDiscovery);
+  finally
+    Info.Free;
+  end;
+end;
+
+destructor TDebuggerBridge.Destroy;
+begin
+  if Assigned(FNotifierObject) then FNotifierObject.Owner := nil;
+  if (FServices <> nil) and (FNotifierIndex >= 0) then
+    FServices.RemoveNotifier(FNotifierIndex);
+  FNotifier := nil;
+  ClearEvalThread;
+  FRpc.Free;
+  if (FDiscovery <> '') and TFile.Exists(FDiscovery) then TFile.Delete(FDiscovery);
+  FEvaluation.Free;
+  FEvents.Free;
+  FServices := nil;
+  inherited;
+end;
+
+procedure TDebuggerBridge.ClearEvalThread;
+begin
+  if Assigned(FEvalNotifierObject) then FEvalNotifierObject.Owner := nil;
+  if (FEvalThread <> nil) and (FEvalNotifierIndex >= 0) then
+    try
+      FEvalThread.RemoveNotifier(FEvalNotifierIndex);
+    except
+      // The IDE may already have destroyed the thread at process teardown.
+    end;
+  FEvalNotifierObject := nil;
+  FEvalNotifierIndex := -1;
+  FEvalNotifier := nil;
+  FEvalThread := nil;
+  if FPending then
+  begin
+    FPending := False;
+    FreeAndNil(FEvaluation);
+    FEvaluation := TJSONObject.Create.AddPair('status', 'cancelled')
+      .AddPair('evaluation_id', TJSONNumber.Create(FEvalId));
+  end;
+end;
+
+procedure TDebuggerBridge.Event(const Kind: string; Data: TJSONObject);
+begin
+  Inc(FEventId);
+  FEvents.Add(TJSONObject.Create.AddPair('sequence', TJSONNumber.Create(FEventId))
+    .AddPair('method', Kind).AddPair('params', Data));
+  while FEvents.Count > 1000 do FEvents.Delete(0);
+end;
+
+function TDebuggerBridge.JsonThread(const Thread: IOTAThread): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  if Thread = nil then Exit;
+  Result.AddPair('thread_id', TJSONNumber.Create(Thread.OSThreadID));
+  Result.AddPair('name', Thread.ThreadName);
+  Result.AddPair('state', GetEnumName(TypeInfo(TOTAThreadState), Ord(Thread.State)));
+  Result.AddPair('file', Thread.CurrentFile);
+  Result.AddPair('line', TJSONNumber.Create(Thread.CurrentLine));
+end;
+
+function TDebuggerBridge.Status: TJSONObject;
+var P: IOTAProcess; Caps: TJSONArray; BinaryKind: DWORD;
+begin
+  P := FServices.CurrentProcess;
+  Result := TJSONObject.Create;
+  Result.AddPair('pid', TJSONNumber.Create(GetCurrentProcessId));
+  Result.AddPair('delphi_root', FRoot);
+  Result.AddPair('ide_path', ParamStr(0));
+  Result.AddPair('protocol', TJSONNumber.Create(1));
+  Result.AddPair('state', ProcessState(P));
+  if (P = nil) and FLaunchRequested then
+  begin
+    Result.RemovePair('state').Free;
+    if GetTickCount64 - FLaunchTick < 15000 then Result.AddPair('state', 'starting')
+    else Result.AddPair('state', 'launch_failed');
+  end;
+  Result.AddPair('event_sequence', TJSONNumber.Create(FEventId));
+  Result.AddPair('bridge_directory', ExtractFileDir(FDiscovery));
+  Caps := TJSONArray.Create;
+  Caps.Add('launch').Add('attach').Add('continue').Add('stop')
+    .Add('step_over').Add('step_into').Add('step_out').Add('source_breakpoints')
+    .Add('conditional_breakpoints').Add('threads').Add('stack_trace')
+    .Add('evaluate').Add('deferred_evaluate').Add('events');
+  Result.AddPair('capabilities', Caps);
+  Result.AddPair('limitations', TJSONObject.Create.AddPair('pause_win64',
+    'Unsupported on tested BDS 23.0; use source breakpoints or ThreadsSnapshot.'));
+  if (P <> nil) and (P.ProcessState in [psRunning, psStopped, psException, psFault]) and
+    GetBinaryType(PChar(P.ExeName), BinaryKind) and (BinaryKind = SCS_32BIT_BINARY) then
+    Caps.Add('pause');
+  if (P <> nil) and not (P.ProcessState in [psNothing, psTerminated, psNoProcess]) then
+  begin
+    Result.AddPair('process_id', TJSONNumber.Create(P.OSProcessId));
+    Result.AddPair('executable', P.ExeName);
+      // Source-position queries are only valid for a stopped debugger thread.
+      // Querying them while the Win64 engine is running can disconnect it.
+      if P.ProcessState in [psStopped, psException, psFault] then
+        Result.AddPair('thread', JsonThread(P.CurrentThread));
+  end;
+end;
+
+function TDebuggerBridge.ProcessRequired(Stopped: Boolean): IOTAProcess;
+begin
+  Result := FServices.CurrentProcess;
+  if (Result = nil) or (Result.ProcessState in [psNothing, psTerminated, psNoProcess]) then
+    raise Exception.Create('No active debuggee');
+  if Stopped and not (Result.ProcessState in [psStopped, psException, psFault]) then
+    raise Exception.Create('Debuggee must be stopped');
+end;
+
+function TDebuggerBridge.ThreadRequired(Id: LongWord): IOTAThread;
+var P: IOTAProcess; I: Integer;
+begin
+  P := ProcessRequired(True);
+  if Id = 0 then Result := P.CurrentThread
+  else
+  begin
+    Result := nil;
+    for I := 0 to P.ThreadCount - 1 do
+      if P.Threads[I].OSThreadID = Id then
+      begin
+        Result := P.Threads[I];
+        Break;
+      end;
+  end;
+  if Result = nil then raise Exception.Create('Thread not found');
+end;
+
+function TDebuggerBridge.JsonBreakpoint(const BP: IOTABreakpoint): TJSONObject;
+begin
+  Result := TJSONObject.Create.AddPair('file', BP.FileName)
+    .AddPair('line', TJSONNumber.Create(BP.LineNumber))
+    .AddPair('enabled', TJSONBool.Create(BP.Enabled))
+    .AddPair('condition', BP.Expression)
+    .AddPair('pass_count', TJSONNumber.Create(BP.PassCount))
+    .AddPair('valid', TJSONBool.Create(BP.ValidInCurrentProcess));
+end;
+
+function TDebuggerBridge.FindBreakpoint(const FileName: string; Line: Integer): IOTABreakpoint;
+var I: Integer; BP: IOTABreakpoint;
+begin
+  Result := nil;
+  for I := 0 to FServices.SourceBkptCount - 1 do
+  begin
+    BP := FServices.SourceBkpts[I];
+    if SameFileName(ExpandFileName(BP.FileName), ExpandFileName(FileName)) and
+      (BP.LineNumber = Line) then Exit(BP);
+  end;
+end;
+
+procedure TDebuggerBridge.EvaluationComplete(const Value: string; Address: TOTAAddress;
+  Size: LongWord; CanModify: Boolean; ReturnCode: Integer);
+begin
+  if not FPending then Exit;
+  FPending := False;
+  FreeAndNil(FEvaluation);
+  FEvaluation := TJSONObject.Create.AddPair('evaluation_id', TJSONNumber.Create(FEvalId))
+    .AddPair('status', 'complete').AddPair('success', TJSONBool.Create(ReturnCode = 0))
+    .AddPair('value', Value).AddPair('address', IntToHex(Address, 16))
+    .AddPair('size', TJSONNumber.Create(Size)).AddPair('can_modify', TJSONBool.Create(CanModify));
+  Event('debug/evaluationComplete', FEvaluation.Clone as TJSONObject);
+end;
+
+function TDebuggerBridge.Handle(const Method: string; P: TJSONObject): TJSONValue;
+var
+  Proc: IOTAProcess;
+  Thread: IOTAThread;
+  BP: IOTABreakpoint;
+  A: TJSONArray;
+  O: TJSONObject;
+  I, Line, Count, MaxItems: Integer;
+  After, Cursor, Oldest: Int64;
+  FileName, Expr, Exe: string;
+  Buffer: array[0..16383] of Char;
+  CanModify: Boolean;
+  Address: TOTAAddress;
+  Size, Value: LongWord;
+  BinaryKind: DWORD;
+  EvalResult: TOTAEvaluateResult;
+  StackState: TOTACallStackState;
+  Project: IOTAProject;
+  Actions: IOTAActionServices;
+  Editors: IOTAEditorServices;
+  EditActions: IOTAEditActions;
+begin
+  if Method = 'debug/status' then Exit(Status);
+  if Method = 'debug/pollEvents' then
+  begin
+    After := P.GetValue<Int64>('after', 0);
+    MaxItems := P.GetValue<Integer>('max_items', 50);
+    if (MaxItems < 1) or (MaxItems > 500) then raise Exception.Create('max_items must be 1..500');
+    A := TJSONArray.Create;
+    Cursor := After;
+    Oldest := FEventId + 1;
+    if FEvents.Count > 0 then Oldest := FEvents[0].GetValue<Int64>('sequence');
+    for O in FEvents do
+      if (O.GetValue<Int64>('sequence') > After) and (A.Count < MaxItems) then
+      begin
+        A.AddElement(O.Clone as TJSONValue);
+        Cursor := O.GetValue<Int64>('sequence');
+      end;
+    Exit(TJSONObject.Create.AddPair('events', A).AddPair('cursor', TJSONNumber.Create(Cursor))
+      .AddPair('overflow', TJSONBool.Create(After < Oldest - 1)));
+  end;
+  if Method = 'debug/listBreakpoints' then
+  begin
+    A := TJSONArray.Create;
+    for I := 0 to FServices.SourceBkptCount - 1 do A.AddElement(JsonBreakpoint(FServices.SourceBkpts[I]));
+    Exit(TJSONObject.Create.AddPair('breakpoints', A));
+  end;
+  if (Method = 'debug/setBreakpoint') or (Method = 'debug/removeBreakpoint') then
+  begin
+    FileName := P.GetValue<string>('file', '');
+    Line := P.GetValue<Integer>('line', 0);
+    if (FileName = '') or (Line <= 0) then raise Exception.Create('Require file and positive line');
+    BP := FindBreakpoint(FileName, Line);
+    if Method = 'debug/removeBreakpoint' then
+    begin
+      if BP = nil then raise Exception.Create('Breakpoint not found');
+      FServices.RemoveBreakpoint(BP);
+      Exit(TJSONObject.Create.AddPair('removed', TJSONBool.Create(True)));
+    end;
+    if not TFile.Exists(FileName) then raise Exception.Create('Source file not found');
+    if BP = nil then BP := FServices.NewSourceBreakpoint(FileName, Line, nil);
+    if BP = nil then raise Exception.Create('Debugger refused breakpoint');
+    BP.Enabled := P.GetValue<Boolean>('enabled', True);
+    BP.Expression := P.GetValue<string>('condition', '');
+    BP.PassCount := P.GetValue<Integer>('pass_count', 0);
+    Exit(JsonBreakpoint(BP));
+  end;
+  if (Method = 'debug/launch') or (Method = 'debug/attach') or (Method = 'debug/prepareProject') then
+  begin
+    Proc := FServices.CurrentProcess;
+    if (Proc <> nil) and not (Proc.ProcessState in [psNothing, psTerminated, psNoProcess]) then
+      raise Exception.Create('A debuggee is already active; stop it explicitly first');
+    if Method <> 'debug/attach' then
+    begin
+      Exe := P.GetValue<string>('project', '');
+      if not TFile.Exists(Exe) then raise Exception.Create('Project not found');
+      Project := GetActiveProject;
+      if (Project = nil) or not SameFileName(Project.FileName, Exe) then
+      begin
+        if Project <> nil then
+          raise Exception.Create('Another project is active. Open the requested project in this IDE explicitly first, or use a separate IDE instance.');
+        if not Supports(BorlandIDEServices, IOTAActionServices, Actions) then
+          raise Exception.Create('Project services unavailable');
+        if not Actions.OpenProject(Exe, True) then raise Exception.Create('Could not open project');
+        Project := GetActiveProject;
+      end;
+      if Project = nil then raise Exception.Create('No active project');
+      Project.CurrentPlatform := P.GetValue<string>('platform', 'Win32');
+      Project.CurrentConfiguration := P.GetValue<string>('config', 'Debug');
+      if Method = 'debug/prepareProject' then
+        Exit(TJSONObject.Create.AddPair('project', Project.FileName)
+          .AddPair('target', Project.ProjectOptions.TargetName)
+          .AddPair('platform', Project.CurrentPlatform).AddPair('config', Project.CurrentConfiguration));
+      Project.ProjectOptions.Values[sDebugger_RunParams] := P.GetValue<string>('arguments', '');
+      if not TFile.Exists(Project.ProjectOptions.TargetName) then
+        raise Exception.Create('Build the project first using compile/build; target not found: ' + Project.ProjectOptions.TargetName);
+      if not Supports(BorlandIDEServices, IOTAEditorServices, Editors) or
+        (Editors.TopView = nil) or not Supports(Editors.TopView, IOTAEditActions, EditActions) then
+        raise Exception.Create('Open the project source editor before running');
+      // The public CreateProcess method is a no-op without a project and can
+      // AV in dbkdebugide290 with one. Use the IDE's supported Run command.
+      FLaunchRequested := True;
+      FAttached := False;
+      FLaunchTick := GetTickCount64;
+      try
+        EditActions.RunProgram;
+      except
+        FLaunchRequested := False;
+        raise;
+      end;
+    end
+    else
+    begin
+      I := P.GetValue<Integer>('process_id', 0);
+      if I <= 0 then raise Exception.Create('Invalid process ID');
+      FAttached := True;
+      FDetachOnReset := P.GetValue<Boolean>('detach_on_reset', True);
+      FServices.AttachProcess(I, True, FDetachOnReset);
+    end;
+    Exit(TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True)));
+  end;
+  if Method = 'debug/evaluationResult' then
+  begin
+    if (FEvaluation = nil) or (P.GetValue<Integer>('evaluation_id', 0) <> FEvalId) then
+      raise Exception.Create('Evaluation result expired or unknown');
+    Exit(FEvaluation.Clone as TJSONValue);
+  end;
+  if Method = 'debug/evaluate' then
+  begin
+    Thread := ThreadRequired(P.GetValue<LongWord>('thread_id', 0));
+    if FPending then raise Exception.Create('Evaluation still pending');
+    ClearEvalThread;
+    FEvalThread := Thread;
+    FEvalNotifierObject := TEvalNotifier.Create;
+    FEvalNotifierObject.Owner := Self;
+    FEvalNotifier := FEvalNotifierObject;
+    FEvalNotifierIndex := Thread.AddNotifier(FEvalNotifier);
+    Expr := P.GetValue<string>('expression', '');
+    if (Expr = '') or (Length(Expr) > 8192) then raise Exception.Create('Invalid expression');
+    Inc(FEvalId);
+    FPending := True;
+    FreeAndNil(FEvaluation);
+    FEvaluation := TJSONObject.Create.AddPair('status', 'pending').AddPair('evaluation_id', TJSONNumber.Create(FEvalId));
+    FillChar(Buffer, SizeOf(Buffer), 0);
+    Address := 0;
+    Size := 0;
+    CanModify := False;
+    EvalResult := Thread.Evaluate(Expr, @Buffer[0], Length(Buffer), CanModify,
+      P.GetValue<Boolean>('allow_side_effects', False), nil, Address, Size, Value);
+    if EvalResult in [erOK, erError] then
+      EvaluationComplete(PChar(@Buffer[0]), Address, Size, CanModify, Ord(EvalResult))
+    else if EvalResult = erBusy then
+    begin
+      FPending := False;
+      FreeAndNil(FEvaluation);
+      FEvaluation := TJSONObject.Create.AddPair('status', 'busy').AddPair('evaluation_id', TJSONNumber.Create(FEvalId));
+    end;
+    Exit(FEvaluation.Clone as TJSONValue);
+  end;
+  if Method = 'debug/stackTrace' then
+  begin
+    Thread := ThreadRequired(P.GetValue<LongWord>('thread_id', 0));
+    StackState := Thread.StartCallStackAccess;
+    if StackState <> csAccessible then
+      raise Exception.Create('Call stack temporarily unavailable; let the IDE process events then retry');
+    A := TJSONArray.Create;
+    try
+      Count := Thread.CallCount;
+      MaxItems := P.GetValue<Integer>('max_frames', 40);
+      if (MaxItems < 1) or (MaxItems > 200) then raise Exception.Create('max_frames must be 1..200');
+      for I := 1 to Count do
+      begin
+        if I > MaxItems then Break;
+        Thread.GetCallPos(I, FileName, Line);
+        A.AddElement(TJSONObject.Create.AddPair('frame', TJSONNumber.Create(I))
+          .AddPair('name', Thread.CallHeaders[I]).AddPair('file', FileName)
+          .AddPair('line', TJSONNumber.Create(Line)));
+      end;
+      Result := TJSONObject.Create.AddPair('frames', A).AddPair('total_frames', TJSONNumber.Create(Count));
+      A := nil;
+    finally
+      A.Free;
+      Thread.EndCallStackAccess;
+    end;
+    Exit;
+  end;
+  if Method = 'debug/threads' then
+  begin
+    Proc := ProcessRequired(False);
+    A := TJSONArray.Create;
+    for I := 0 to Proc.ThreadCount - 1 do A.AddElement(JsonThread(Proc.Threads[I]));
+    Exit(TJSONObject.Create.AddPair('threads', A));
+  end;
+  if Method = 'debug/pause' then
+  begin
+    Proc := ProcessRequired(False);
+    if Proc.ProcessState <> psRunning then raise Exception.Create('Debuggee must be running');
+    if not GetBinaryType(PChar(Proc.ExeName), BinaryKind) then RaiseLastOSError;
+    if BinaryKind = SCS_64BIT_BINARY then
+      Exit(TJSONObject.Create.AddPair('supported', TJSONBool.Create(False))
+        .AddPair('accepted', TJSONBool.Create(False))
+        .AddPair('reason', 'BDS 23.0 Win64 pause is unreliable in acceptance tests. Use source breakpoints; collect a matching ThreadsSnapshot for blocked/hung processes.'));
+    Proc.Pause;
+  end
+  else if (Method = 'debug/stop') or (Method = 'debug/detach') then
+  begin
+    Proc := ProcessRequired(False);
+    ClearEvalThread;
+    if (Method = 'debug/detach') or (FAttached and FDetachOnReset) then Proc.Detach
+    else Proc.Terminate;
+  end
+  else if (Method = 'debug/continue') or (Method = 'debug/stepOver') or
+    (Method = 'debug/stepInto') or (Method = 'debug/stepOut') then
+  begin
+    Proc := ProcessRequired(True);
+    if FPending then raise Exception.Create('Wait for pending evaluation before resuming');
+    ClearEvalThread;
+    if Method = 'debug/continue' then Proc.Run(ormRun)
+    else if Method = 'debug/stepOver' then Proc.Run(ormStmtStepOver)
+    else if Method = 'debug/stepInto' then Proc.Run(ormStmtStepInto)
+    else Proc.Run(ormRunUntilReturn);
+  end
+  else raise Exception.Create('Unknown method: ' + Method);
+  Result := TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True));
+end;
+
+procedure TDebugNotifier.ProcessCreated(const Process: IOTAProcess);
+begin
+  // OSProcessId and CurrentThread are not valid yet in this callback.
+  if Owner <> nil then
+  begin
+    Owner.FLaunchRequested := False;
+    Owner.Event('debug/created', TJSONObject.Create);
+  end;
+end;
+
+procedure TDebugNotifier.ProcessDestroyed(const Process: IOTAProcess);
+begin
+  if Owner <> nil then
+  begin
+    Owner.FLaunchRequested := False;
+    Owner.ClearEvalThread;
+    // ToolsAPI does not supply an exit code here. Do not fabricate success.
+    Owner.Event('debug/exited', TJSONObject.Create);
+  end;
+end;
+
+procedure TDebugNotifier.ProcessStateChanged(const Process: IOTAProcess);
+begin
+  if Owner <> nil then
+    Owner.Event('debug/stateChanged', TJSONObject.Create.AddPair('state', ProcessState(Process)));
+end;
+
+procedure TDebugNotifier.BreakpointAdded(const Breakpoint: IOTABreakpoint);
+begin
+end;
+procedure TDebugNotifier.BreakpointDeleted(const Breakpoint: IOTABreakpoint);
+begin
+end;
+procedure TDebugNotifier.BreakpointChanged(const Breakpoint: IOTABreakpoint);
+begin
+end;
+procedure TDebugNotifier.CurrentProcessChanged(const Process: IOTAProcess);
+begin
+end;
+function TDebugNotifier.BeforeProgramLaunch(const Project: IOTAProject): Boolean;
+begin
+  Result := True;
+end;
+procedure TDebugNotifier.ProcessMemoryChanged;
+begin
+end;
+
+procedure TEvalNotifier.ThreadNotify(Reason: TOTANotifyReason);
+begin
+end;
+procedure TEvalNotifier.EvaluateComplete(const ExprStr, ResultStr: string;
+  CanModify: Boolean; ResultAddress, ResultSize: LongWord; ReturnCode: Integer);
+begin
+  if Owner <> nil then Owner.EvaluationComplete(ResultStr, ResultAddress, ResultSize, CanModify, ReturnCode);
+end;
+procedure TEvalNotifier.EvaluateComplete(const ExprStr, ResultStr: string;
+  CanModify: Boolean; ResultAddress: TOTAAddress; ResultSize: LongWord; ReturnCode: Integer);
+begin
+  if Owner <> nil then Owner.EvaluationComplete(ResultStr, ResultAddress, ResultSize, CanModify, ReturnCode);
+end;
+procedure TEvalNotifier.ModifyComplete(const ExprStr, ResultStr: string; ReturnCode: Integer);
+begin
+end;
+
+procedure Register;
+begin
+  if Bridge = nil then Bridge := TDebuggerBridge.Create;
+end;
+
+initialization
+finalization
+  FreeAndNil(Bridge);
+
+end.

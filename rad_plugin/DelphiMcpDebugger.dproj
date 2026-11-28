@@ -1,0 +1,27 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ProjectGuid>{AA120E49-69FC-464D-941D-BFF51A4C2230}</ProjectGuid>
+    <ProjectVersion>20.3</ProjectVersion>
+    <MainSource>DelphiMcpDebugger.dpk</MainSource>
+    <Base>true</Base>
+    <Config Condition="'$(Config)'==''">Release</Config>
+    <Platform Condition="'$(Platform)'==''">Win32</Platform>
+    <AppType>Package</AppType>
+    <GenPackage>true</GenPackage>
+    <GenDll>true</GenDll>
+    <FrameworkType>VCL</FrameworkType>
+    <DesignOnlyPackage>true</DesignOnlyPackage>
+    <DCC_Namespace>System;System.Win;Winapi;Vcl;$(DCC_Namespace)</DCC_Namespace>
+    <DCC_UnitSearchPath>$(BDS)\source\ToolsAPI;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+    <DCC_DcuOutput>.\out\23.0\$(Platform)\$(Config)</DCC_DcuOutput>
+    <DCC_BplOutput>.\out\23.0\$(Platform)\$(Config)</DCC_BplOutput>
+    <DCC_DcpOutput>.\out\23.0\$(Platform)\$(Config)</DCC_DcpOutput>
+    <DCC_Description>Delphi Compiler MCP Debugger (BDS 23.0)</DCC_Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <DelphiCompile Include="DelphiMcpDebugger.dpk"><MainSource>MainSource</MainSource></DelphiCompile>
+    <DCCReference Include="Mcp.JsonRpc.pas"/>
+    <DCCReference Include="Mcp.Debugger.pas"/>
+  </ItemGroup>
+  <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets"/>
+</Project>

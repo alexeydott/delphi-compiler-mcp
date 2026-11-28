@@ -10,7 +10,7 @@ from .server import DelphiMCPServer
 def main() -> None:
     """Main entry point for the CLI."""
     parser = argparse.ArgumentParser(
-        description="Delphi MCP Server for Cursor IDE",
+        description="Delphi builds and ToolsAPI debugger MCP server",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -22,7 +22,7 @@ Examples:
     parser.add_argument(
         "--version",
         action="version",
-        version="%(prog)s 1.0.0",
+        version="%(prog)s 2.0.0",
     )
     parser.add_argument(
         "--transport",
@@ -38,13 +38,21 @@ Examples:
     )
     parser.add_argument(
         "--host",
-        default="localhost",
+        default="127.0.0.1",
         help="Host for HTTP transport (default: localhost)",
     )
     parser.add_argument(
         "--delphi-path",
         type=Path,
         help="Path to Delphi installation (overrides DELPHI_PATH env var)",
+    )
+    parser.add_argument(
+        "--bridge-dir",
+        type=Path,
+        help="Discovery directory (overrides DELPHI_MCP_BRIDGE_DIR and shared registry setting)",
+    )
+    parser.add_argument(
+        "--eurekalog-path", type=Path, help="EurekaLog root (overrides EUREKALOG_PATH)"
     )
     parser.add_argument(
         "--log-file",
@@ -57,6 +65,21 @@ Examples:
         help="Enable debug logging",
     )
 
+    parser.add_argument(
+        "--autopilot-exe",
+        type=Path,
+        help="Existing Autopilot MCP executable (overrides AUTOPILOT_MCP_EXE)",
+    )
+    parser.add_argument(
+        "--lsp-exe",
+        type=Path,
+        help="Native DelphiLSP executable (overrides DELPHI_LSP_EXE)",
+    )
+    parser.add_argument(
+        "--lookup-home",
+        type=Path,
+        help="delphi-lookup installation (overrides DELPHI_LOOKUP_HOME)",
+    )
     args = parser.parse_args()
 
     try:
@@ -64,13 +87,18 @@ Examples:
             delphi_path=args.delphi_path,
             log_file=args.log_file,
             debug=args.debug,
+            bridge_dir=args.bridge_dir,
+            eurekalog_path=args.eurekalog_path,
+            autopilot_exe=args.autopilot_exe,
+            lsp_exe=args.lsp_exe,
+            lookup_home=args.lookup_home,
         )
-        
+
         if args.transport == "stdio":
             server.run_stdio()
         elif args.transport == "http":
             server.run_http(host=args.host, port=args.port)
-            
+
     except KeyboardInterrupt:
         print("\nServer stopped by user", file=sys.stderr)
         sys.exit(0)

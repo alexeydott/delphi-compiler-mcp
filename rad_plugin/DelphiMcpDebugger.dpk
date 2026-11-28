@@ -1,0 +1,15 @@
+package DelphiMcpDebugger;
+
+{$DESIGNONLY}
+{$IFNDEF VER360}
+  {$MESSAGE FATAL 'This package targets RAD Studio 12 / BDS 23.0 only'}
+{$ENDIF}
+
+requires
+  rtl, vcl, designide, IndySystem, IndyCore;
+
+contains
+  Mcp.JsonRpc in 'Mcp.JsonRpc.pas',
+  Mcp.Debugger in 'Mcp.Debugger.pas';
+
+end.
