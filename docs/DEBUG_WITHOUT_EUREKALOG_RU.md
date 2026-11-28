@@ -1,37 +1,37 @@
-# Сценарии отладки без EurekaLog
+# Debugging without EurekaLog
 
-EurekaLog не обязателен для сборки, штатного IDE debugger и LSP. Не добавлять его в проект только потому, что агент привык к его отчётам. Сначала выбрать штатный способ, соответствующий наблюдаемой проблеме. Расширенные FastMM-сценарии ниже — отдельный добровольный вариант.
+EurekaLog is optional for compilation, the native IDE debugger and LSP. Do not add it merely because an agent prefers its reports. Start with the native method appropriate to the observed issue. The advanced FastMM workflows below are a separate, optional choice.
 
-## Что задать агенту
+## Information to give the agent
 
-На новой машине сначала уточнить **версию Delphi и корень IDE**; затем использовать профиль установки. Для конкретной задачи достаточно заполнить:
+On a new machine, first select the **Delphi version and IDE root**, then use the installation profile. For a particular investigation, provide:
 
 ```text
-IDE / версия / путь:
-Проект .dproj или .groupproj, ветка/commit:
-Цель: Win32 / Win64; конфигурация и существенные defines:
-Тип: GUI / console / DLL + конкретный host / service + имя службы:
-Аргументы, working directory, данные и точные шаги воспроизведения:
-Ожидаемый результат и фактическое проявление:
-Память: растёт heap / private bytes / handles / GDI; либо AV / invalid free / порча данных:
-Менеджер памяти: штатный / заменённый / неизвестен; EXE/DLL/BPL и общая ли у них куча:
-Допустимые действия: запуск тестовой копии / attach / штатная остановка или перезапуск тестовой службы:
-Куда сохранять логи/артефакты; можно ли корректно завершить приложение:
+IDE / version / root:
+.dproj or .groupproj, branch/commit:
+Target: Win32 / Win64; configuration and relevant defines:
+Application: GUI / console / DLL + exact host / service + service name:
+Arguments, working directory, data and exact reproduction steps:
+Expected result and observed behavior:
+Memory symptom: heap / private bytes / handles / GDI growth; AV / invalid free / corruption:
+Memory manager: stock / replacement / unknown; EXE/DLL/BPL and shared-heap ownership:
+Allowed actions: test-copy launch / attach / graceful stop or test-service restart:
+Log/artifact directory; whether the application can shut down gracefully:
 ```
 
-Неизвестные сведения агент сначала получает из проекта, конфигурации установки и read-only диагностики. Спрашивать пользователя только о недостающем выборе/сценарии, а не о путях, уже записанных установщиком. PID после запуска/SCM-запроса определять фактически; не переносить его или адрес памяти между сеансами.
+Obtain unknown details from project files, the installation profile and read-only diagnostics first. Ask only for missing choices or reproduction details, rather than paths already recorded by the installer. Obtain the actual PID after launch/SCM discovery; do not carry PIDs or memory addresses across sessions.
 
-## Базовая подготовка штатного debugger
+## Native debugger preparation
 
-1. Проверить `toolchain_info`, версию IDE, архитектуру EXE/DLL и наличие нужной платформы. Найти используемый API через lookup, затем прочитать его реальное объявление.
-2. Собрать `Debug` с информацией о строках/локальных, stack frames, отключённой оптимизацией подозреваемых модулей и подходящими Debug DCU. Для последующего сопоставления адресов сохранить соответствующие EXE/DLL и MAP/RSM. Название конфигурации само по себе не гарантирует `DEBUG` в нестандартном проекте — проверить defines.
-3. `debug_prepare_project` → source breakpoint → launch/attach → `debug_wait_for_stop` → stack/evaluate. Для DLL запускать её host. Для службы получать PID/account/arguments через `eurekalog_service_status`: этот read-only SCM tool не требует EurekaLog.
-4. Пауза Win64 поддерживается отдельным 64-битным помощником рядом с BPL. Он создаёт Windows break-in поток и использует временную точку IDE; после остановки она удаляется. Текущий поток может быть системным: прочитать список потоков и запросить стек нужного thread. Отсутствие Pascal-строки у break-in потока не означает отсутствие символов у приложения.
-5. Настройки остановки на `EAccessViolation`/`EInvalidPointer` проверять в Language Exceptions выбранной IDE. MCP не экспортирует изменение exception filters. Менять их через Autopilot IDE bridge в разрешённой тестовой IDE или согласованным ручным шагом; не сбрасывать чужие фильтры и breakpoints.
+1. Check `toolchain_info`, IDE version, EXE/DLL architecture and target-platform availability. Find APIs with lookup and verify their actual declarations.
+2. Build Debug with line/local information, stack frames, optimization disabled in suspect modules and suitable Debug DCUs. Preserve matching EXE/DLL and MAP/RSM for later address correlation. A custom configuration named Debug does not necessarily define `DEBUG`; inspect its defines.
+3. Use `debug_prepare_project`, source breakpoint, launch/attach, `debug_wait_for_stop`, then stack/evaluate. Launch a DLL's actual host. For services, `eurekalog_service_status` discovers PID/account/arguments; this read-only SCM tool does not require EurekaLog.
+4. Win64 pause uses the separate 64-bit helper beside the BPL. It creates a Windows break-in thread and a temporary IDE breakpoint, removed after stopping. The current thread may be a system thread: enumerate threads and request the relevant stack. No Pascal line in the break-in thread does not imply missing application symbols.
+5. Check `EAccessViolation`/`EInvalidPointer` handling in the selected IDE's Language Exceptions settings. MCP does not expose exception-filter editing. Use the Autopilot IDE bridge in an authorized test IDE or an agreed manual step; preserve other people's filters and breakpoints.
 
-## Утечка при штатном завершении
+## Leaks at graceful shutdown
 
-Для стандартного Windows-менеджера памяти в тестовом EXE включить до воспроизведения:
+For the stock Windows memory manager, enable this in the test EXE before reproduction:
 
 ```pascal
 {$IFDEF DEBUG}
@@ -39,62 +39,62 @@ System.ReportMemoryLeaksOnShutdown := True;
 {$ENDIF}
 ```
 
-Завершить приложение обычным путём: закрыть формы, остановить и дождаться worker threads, освободить владельцев ресурсов. `TerminateProcess`, reset debugger и аварийное завершение не проверяют корректную финализацию. Штатный отчёт — диалог, а не автоматически созданный лог с allocation stack. Учесть это для unattended-запуска; в Session 0 такой диалог не использовать. Описание API: [ReportMemoryLeaksOnShutdown](https://docwiki.embarcadero.com/Libraries/Florence/en/System.ReportMemoryLeaksOnShutdown), [конфигурация менеджера](https://docwiki.embarcadero.com/RADStudio/Athens/en/Configuring_the_Memory_Manager).
+Shut down normally: close forms, stop and join worker threads, and release resource owners. `TerminateProcess`, debugger reset and crashes do not test correct finalization. The stock report is a dialog, not an automatic log with allocation stacks. Account for this in unattended runs; do not use it in Session 0. See [ReportMemoryLeaksOnShutdown](https://docwiki.embarcadero.com/Libraries/Florence/en/System.ReportMemoryLeaksOnShutdown) and [memory manager configuration](https://docwiki.embarcadero.com/RADStudio/Athens/en/Configuring_the_Memory_Manager).
 
-Привязать найденные типы/размеры к владельцам: кто создаёт объект, кто обязан уничтожить, когда закрывается dataset/connection, очищается коллекция или снимается подписка. Проверить пути исключений, досрочный `Exit`, циклы интерфейсов и `FreeOnTerminate`. LSP/lookup находят кандидатов; текущий исходник и воспроизведение определяют правильный путь.
+Map reported types/sizes to owners: who creates/destroys objects, closes datasets/connections, clears collections or unsubscribes handlers? Check exception paths, early `Exit`, interface cycles and `FreeOnTerminate`. LSP/lookup find candidates; current source and reproduction establish the actual path.
 
-`RegisterExpectedMemoryLeak` / `UnregisterExpectedMemoryLeak` допустимы только для обоснованного ожидаемого lifetime, с проверкой результата. Не скрывать ими неизвестные утечки. Если модуль использует менеджер, принадлежащий другому EXE/DLL/BPL, включение флага в этом модуле не делает его владельцем общей кучи — проверить owner/runtime-package/shared-manager конфигурацию.
+Use `RegisterExpectedMemoryLeak`/`UnregisterExpectedMemoryLeak` only for a justified expected lifetime, checking the result. Do not hide unknown leaks. When another EXE/DLL/BPL owns the memory manager, setting this flag in the current module does not make it the shared-heap owner. Check runtime packages and shared-manager configuration.
 
-## Рост памяти во время работы, долгоживущий процесс или служба
+## Runtime growth, long-lived processes and services
 
-Для штатного Windows MM использовать `System.GetMemoryManagerState(var State: TMemoryManagerState)` в одинаковых контрольных точках. На проверенной 23.0 доступны small-block counters, medium и large block totals; проверять типы в `System.pas` выбранной IDE. Старые `AllocMemCount/AllocMemSize` и deprecated `GetHeapStatus` не выбирать основой нового теста.
+Use `System.GetMemoryManagerState(var State: TMemoryManagerState)` at equivalent checkpoints with the stock Windows MM. The tested 23.0 provides small-block counters and medium/large-block totals; verify types in the selected `System.pas`. Avoid old `AllocMemCount/AllocMemSize` and deprecated `GetHeapStatus` as the basis of a new test.
 
-1. Прогреть сценарий, завершить асинхронную работу и собрать baseline.
-2. Выполнить N одинаковых операций, затем штатно освободить результат/контекст. Снять ещё один snapshot тем же способом. Сохранить входные данные, N, elapsed time и значения counters в собственный лог проекта/тестовой сборки.
-3. Проверить освобождение крупного заведомого блока как отрицательный контроль и намеренно удержанный блок как положительный. Повторить цикл; одно изменение RSS/private bytes не доказывает утечку, а стабильный RSS её не исключает.
-4. Сузить удержание по фазам и объектным lifetime. Не «лечить» результат принудительной обрезкой working set, переоткрытием приложения или искусственной регистрацией всех блоков как expected.
+1. Warm up the scenario, finish asynchronous work and capture a baseline.
+2. Perform N identical operations, then release their result/context normally. Capture a second snapshot in the same way. Log inputs, N, elapsed time and counters in the project's test-build logging.
+3. Verify release of a known large block as a negative control and intentional retention as a positive control. Repeat the cycle. One RSS/private-bytes increase does not prove a leak; stable RSS does not exclude one.
+4. Narrow retention by phase and object lifetime. Do not mask it by trimming the working set, restarting the application or marking all blocks expected.
 
-В репозитории есть чистая RTL-fixture `tests/native/MemoryProbe.dpr`, без EurekaLog и без замены MM:
+`tests/native/MemoryProbe.dpr` is a pure RTL fixture without EurekaLog or a replacement MM:
 
-| Режим | Что реально проверяет |
+| Mode | Actual check |
 |---|---|
-| `balanced` | Крупное выделение ≥4 MiB наблюдается счётчиком и после `FreeMem` возвращается к baseline; exit 0. |
-| `retained` | Тот же блок остаётся выделенным в контрольной точке; положительный контроль, exit 23. Диалог при shutdown отключён. |
-| `double-free` | Штатный MM этой установки выдаёт `EInvalidPointer` при конкретном повторном освобождении; контролируемый marker и exit 23. |
-| `shutdown-report` | Интерактивная демонстрация стандартного диалога; не часть unattended acceptance и не запускать как SCM service. |
+| `balanced` | A large allocation of at least 4 MiB is visible in counters and returns to baseline after `FreeMem`; exit 0. |
+| `retained` | The same block remains allocated at the checkpoint; positive control, exit 23. Shutdown dialogs are disabled. |
+| `double-free` | This installation's stock MM raises `EInvalidPointer` for the specific repeated free; controlled marker and exit 23. |
+| `shutdown-report` | Interactive demonstration of the stock dialog; excluded from unattended acceptance and never run as an SCM service. |
 
-Первые три режима реально проверяются Win32/Win64 тестом `tests/test_native_memory.py`. Это не доказательство обнаружения всех утечек/повреждений. При замене MM сначала определить его возможности и использовать его собственную статистику/диагностику. GDI/USER/handle leaks измерять соответствующими Windows counters: это отдельные ресурсы, не все они отражаются в Delphi heap.
+`tests/test_native_memory.py` executes the first three modes on Win32/Win64. These checks do not establish detection of every leak/corruption. With a replacement MM, first identify its capabilities and use its statistics/diagnostics. Measure GDI/USER/handle leaks with appropriate Windows counters; these resources are not all represented in the Delphi heap.
 
-## Повреждение памяти, invalid free и access violation
+## Corruption, invalid free and access violation
 
-**Место обнаружения часто находится позже ошибочной записи.** Сохранить первый воспроизводимый stack, exception type/address, thread, module и исходную сборку. Не продолжать после повреждения кучи ради «ещё одного удачного запроса»; повторить на новой тестовой копии.
+**Detection often happens after the erroneous write.** Preserve the first reproducible stack, exception type/address, thread, module and original build. Do not keep using a corrupted heap to obtain another successful request; reproduce in a fresh test copy.
 
-- Временно включить range/overflow checks и assertions в подозреваемых модулях Debug-сборки. Они помогают для проверяемых Delphi-массивов/арифметики, но не защищают произвольный `PByte`, `Move`, ошибочный native API или данные, записанные DLL. Учитывать намеренную modular arithmetic в алгоритмах.
-- Проверить размеры буферов, byte count против character count, `SizeOf`, alignment, Win32/Win64 pointer truncation, calling convention, packed records и контракты внешних DLL. Не передавать память на освобождение другому несовместимому MM.
-- Проверить однократность освобождения и lifetime callback/async request, конкурентный доступ, интерфейсные циклы и ссылку на объект после `Free`. `FreeAndNil` одной переменной не обнуляет другие ссылки на тот же объект.
-- Для сырого Windows thread/callback обеспечить корректную инициализацию RTL/multithreading; SCM callback не является автоматически Delphi `TThread`.
+- Temporarily enable range/overflow checks and assertions in suspect Debug modules. They help checked Delphi arrays/arithmetic but do not protect arbitrary `PByte`, `Move`, incorrect native API calls or DLL writes. Account for intentional modular arithmetic.
+- Verify buffer sizes, byte counts versus character counts, `SizeOf`, alignment, Win32/Win64 pointer truncation, calling conventions, packed records and external DLL contracts. Never free an allocation through an incompatible MM.
+- Check single ownership, callback/async-request lifetime, concurrent access, interface cycles and use after `Free`. `FreeAndNil` on one variable does not clear other references.
+- Initialize RTL/multithreading correctly for raw Windows threads/callbacks. An SCM callback is not automatically a Delphi `TThread`.
 
-### Поймать запись аппаратной data breakpoint IDE
+### Catch the write with an IDE hardware watch
 
-Остановиться **после выделения и до повреждения**, получить текущий адрес интересующего поля/guard и его размер. В выбранной IDE открыть **Run → Add Breakpoint → Data Breakpoint**, задать актуальные Address/Length и при необходимости thread/condition, затем продолжить до записи и сохранить стек писателя. Отличать адрес переменной-указателя от адреса данных, на которые она указывает. При следующем запуске/перевыделении адрес найти заново. Выравнивание/длины проверять для целевой архитектуры; не применять старый адрес из отчёта к новому процессу. [Штатная процедура](https://docwiki.embarcadero.com/RADStudio/Athens/en/Setting_and_Modifying_Breakpoints), [выравнивание](https://docwiki.embarcadero.com/RADStudio/Athens/en/Misaligned_Data_Breakpoint).
+Stop **after allocation and before corruption**. Resolve the current field/guard address and size. In the selected IDE, choose **Run → Add Breakpoint → Data Breakpoint**, supply current Address/Length and optional thread/condition, then continue to the write and save the writer's stack. Distinguish pointer-slot storage from the pointee address. Resolve it again after restart/reallocation. Verify alignment/length for the target architecture; never apply an old report address to a new process. See [native breakpoint setup](https://docwiki.embarcadero.com/RADStudio/Athens/en/Setting_and_Modifying_Breakpoints) and [alignment](https://docwiki.embarcadero.com/RADStudio/Athens/en/Misaligned_Data_Breakpoint).
 
-В MCP доступен `debug_set_data_breakpoint(address, size, condition?)` и управление только собственными watchpoints. Передавать адрес процесса, остановленного в debugger; обычный `debug_set_breakpoint` по-прежнему принимает файл/строку. Число аппаратных слотов ограничено, запись того же значения тоже останавливает, адрес повторно вычислять после смены процесса/выделения памяти. Подробности и Win32/Win64 проверки: [DATA_BREAKPOINTS_RU.md](DATA_BREAKPOINTS_RU.md).
+MCP exposes `debug_set_data_breakpoint(address, size, condition?)` and management of its owned watches. Supply an address from the stopped debuggee; ordinary `debug_set_breakpoint` still takes file/line. Hardware slots are limited, repeated-value writes also stop, and addresses expire with the process/allocation. Details and Win32/Win64 checks: [DATA_BREAKPOINTS_RU.md](DATA_BREAKPOINTS_RU.md).
 
-Штатный MM может выявить некоторые invalid/double frees, но не является универсальным guard allocator с историей всех allocation/free. Для редкого use-after-free/overrun, который не удаётся локализовать штатно, перейти к следующему варианту.
+The stock MM detects some invalid/double frees, but is not a universal guard allocator with a complete allocation/free history. If rare use-after-free/overrun remains unresolved, consider the following option.
 
-## Необязательный расширенный вариант: FastMM
+## Optional advanced diagnostics: FastMM
 
-Получить [FastMM5](https://github.com/pleriche/FastMM5) или подходящий проекту [FastMM4](https://github.com/pleriche/FastMM4) из официального upstream, проверить поддержку выбранной Delphi/архитектуры и лицензию. Сначала зафиксировать текущий MM и сохранить baseline. Подключать один согласованный менеджер в правильном порядке `uses`, по инструкции **конкретной ревизии**; не подменять глобально `borlndmm.dll` и не смешивать несколько replacement MM случайным образом.
+Obtain [FastMM5](https://github.com/pleriche/FastMM5) or a project-appropriate [FastMM4](https://github.com/pleriche/FastMM4) from its official upstream. Check the selected Delphi/architecture and license. Record the existing MM and preserve a baseline first. Install one agreed manager in the correct `uses` order according to that **specific revision's** instructions. Do not globally replace `borlndmm.dll` or accidentally mix replacement managers.
 
-Для тестовой копии включить документированный debug mode и отчёт в файл, разместить соответствующую разрядности debug-support DLL, если режим её требует, затем проверить заведомое удержание и повреждение guard как положительные контроли. Сохранить allocation/free/write stacks и совпадающую сборку. Настройки FastMM4 нельзя автоматически переносить в FastMM5; используйте upstream README/пример debug mode. Такой прогон медленнее и не является штатным режимом RTL. В этой работе FastMM5 отдельно не устанавливался и его расширенная диагностика не сертифицирована.
+In a test copy, enable documented debug mode and file reporting. Deploy a matching-bitness debug-support DLL if required. Verify a known retained allocation and guard corruption as positive controls. Preserve allocation/free/write stacks and the matching build. FastMM4 settings do not automatically apply to FastMM5; follow the upstream README/debug-mode example. Such runs are slower and are not the stock RTL mode. FastMM5 was not separately installed or its advanced diagnostics certified in this validation.
 
-## Особенности типов приложения
+## Application-specific inputs
 
-| Тип | Что дополнительно задать/проверить |
+| Application | Additional inputs/checks |
 |---|---|
-| GUI | Действия и число повторов через Autopilot; снять статистику после завершения async/UI работы. На breakpoint сначала resume, затем GUI-запрос. |
-| Console | Полные args/cwd, stdin/данные, stdout/stderr и exit status; для автоматизации counters/logging вместо диалога shutdown. |
-| DLL | Конкретный host/PID, фактический DLL path, разрядность обоих модулей, loader lifetime, кто выделяет/освобождает память и владеет MM. |
-| Service | SCM name/account/PID/Session 0, writable log directory и разрешённый режим attach/stop. Лог counters в worker checkpoints; shutdown-диалог не использовать. Для доступа к чужой service identity могут понадобиться повышенные IDE/диагностический процесс. |
+| GUI | Autopilot actions and repetition count; capture counters after async/UI work completes. Resume a breakpoint-stopped target before GUI requests. |
+| Console | Exact args/cwd, stdin/data, stdout/stderr and exit status; use counters/logging instead of shutdown dialogs for automation. |
+| DLL | Exact host/PID, loaded DLL path, both architectures, loader lifetime, allocation/free ownership and MM owner. |
+| Service | SCM name/account/PID/Session 0, writable log directory and permitted attach/stop actions. Log worker checkpoints without shutdown dialogs. Access to another service identity may require an elevated IDE/diagnostic process. |
 
-Итог агента: точная сборка/входные данные, ожидаемые и наблюдаемые значения, первая локализованная неправильная запись либо конкретный удержанный lifetime, ссылки на сохранённые логи и результат повторного прогона после исправления. Отдельно указать непроверенные пути; отсутствие сообщения или одно успешное завершение не равно отсутствию проблем памяти.
+Report the exact build/inputs, expected and observed values, the first localized bad write or specific retained lifetime, artifact links and a repeat run after fixing the issue. Identify untested paths separately. No report, or one successful shutdown, does not establish absence of memory defects.

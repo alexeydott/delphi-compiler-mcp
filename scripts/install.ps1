@@ -109,7 +109,16 @@ New-Item -ItemType Directory -Path $skillReferences -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot 'AGENTS.md') -Destination (Join-Path $skillReferences 'AGENTS.md') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $skillReferences 'README.md') -Force
 Copy-Item -LiteralPath $clientConfigFile -Destination (Join-Path $skillReferences 'mcp_config.json') -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination $skillReferences -Recurse -Force
+$documentationRoot = Join-Path $repoRoot 'docs'
+$installedDocumentation = @()
+foreach ($document in (Get-ChildItem -LiteralPath $documentationRoot -File -Recurse)) {
+    if ($document.Name -like '*.ru.md') { continue }
+    $relativeDocument = $document.FullName.Substring($documentationRoot.Length).TrimStart('\', '/')
+    $installedDocument = Join-Path (Join-Path $skillReferences 'docs') $relativeDocument
+    New-Item -ItemType Directory -Path (Split-Path $installedDocument -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $document.FullName -Destination $installedDocument -Force
+    if ($document.Extension -eq '.md') { $installedDocumentation += $installedDocument }
+}
 Copy-Item -LiteralPath $dependencyFile -Destination (Join-Path $skillReferences 'INSTALLATION.json') -Force
 $pathMappings = [ordered]@{}
 if ($dependencies.components.lookup.status -eq 'ready') { $pathMappings['D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'] = $dependencies.components.lookup.home }
@@ -120,8 +129,7 @@ if ($dependencies.components.dpt.source_root) { $pathMappings['D:\tools\WDDelphi
 if ($dependencies.components.dpt.fitnesse_home) { $pathMappings['D:\tools\SlimForDelphi'] = Split-Path $dependencies.components.dpt.fitnesse_home -Parent }
 $pathMappings['D:\Embarcadero RAD Studio\23.0'] = $DelphiPath
 $pathMappings['D:\tools\delphi-compiler-mcp'] = $repoRoot
-$referenceFiles = @((Join-Path $skillReferences 'AGENTS.md'), (Join-Path $skillReferences 'README.md'))
-Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs') -Filter '*.md' -File | ForEach-Object { $referenceFiles += Join-Path (Join-Path $skillReferences 'docs') $_.Name }
+$referenceFiles = @((Join-Path $skillReferences 'AGENTS.md'), (Join-Path $skillReferences 'README.md')) + $installedDocumentation
 foreach ($referenceFile in $referenceFiles) {
     $referenceText = [System.IO.File]::ReadAllText($referenceFile)
     foreach ($oldPath in $pathMappings.Keys) { $referenceText = $referenceText.Replace($oldPath, [string]$pathMappings[$oldPath]) }

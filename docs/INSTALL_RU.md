@@ -1,104 +1,103 @@
-# Установка и выбор Delphi на другой машине
+# Installation and selecting Delphi on another machine
 
-При первой установке агент задаёт один вопрос: **«Какую версию Delphi использовать и где находится корень этой IDE? Если установлено несколько версий, какую выбрать для этого проекта?»** Полученный ответ является выбором пользователя. Не переносить `D:\Embarcadero RAD Studio\23.0` или `D:\tools` с авторской машины как универсальные пути. При обычной работе повторный вопрос не нужен: использовать сохранённую установку, пока пользователь не выбрал другую.
+On first installation, ask: **Which Delphi version and IDE root should this project use? If several versions are installed, which one do you want?** Treat the answer as the user's selection. Do not copy the author's `D:\Embarcadero RAD Studio\23.0` or `D:\tools` locations as universal defaults. During ordinary work, reuse the recorded installation until the user selects another.
 
-Версию BDS установщик проверяет по `bin/rsvars.bat`, а не по имени папки. Поэтому Delphi 12 может находиться, например, в `C:\Dev\RAD Studio`, без подкаталога `23.0`. Для смены IDE повторить установку с новым путём; установщик обновит команды MCP и пути в установленном навыке, не изменяя пользовательский PATH и регистрации других версий.
+The installer reads the BDS version from `bin/rsvars.bat`, not the directory name. Delphi 12 can therefore reside in `C:\Dev\RAD Studio` without a `23.0` directory. To switch IDEs, rerun installation with the new path. It updates MCP commands and installed skill paths while preserving the user's PATH and other IDE registrations.
 
-## Один вход для пользователя и агента
+## One entry point for users and agents
 
-Нужны Windows, лицензированная Delphi с нужными Win32/Win64 toolchain, Python 3.10+ и Git для получения отсутствующих исходников. Python/Git установлены в среде большинства кодовых агентов; если их нет, установить из [Python](https://www.python.org/downloads/windows/) и [Git for Windows](https://git-scm.com/download/win). Не выполнять команду `python` из Windows Store alias вместо рабочего интерпретатора.
+Requirements: Windows, licensed Delphi with the required Win32/Win64 toolchains, Python 3.10+ and Git to acquire missing source. If Python/Git are absent, obtain them from [Python](https://www.python.org/downloads/windows/) and [Git for Windows](https://git-scm.com/download/win). Do not substitute the Windows Store `python` alias for a working interpreter.
 
 ```powershell
 git clone https://github.com/alexeydott/delphi-compiler-mcp
 Set-Location .\delphi-compiler-mcp
-# Подставить путь, выбранный пользователем:
+# Substitute the IDE selected by the user:
 .\install_mcp_server.bat -DelphiPath 'C:\Dev\RAD Studio' -DelphiVersion '23.0'
 ```
 
-Без `-DelphiPath` установщик покажет обнаруженные IDE и спросит путь/номер. Агенту лучше сначала получить ответ пользователя в чате и передать явный аргумент. `-DelphiVersion` необязателен, но позволяет отвергнуть ошибочную пару версии и каталога.
+Without `-DelphiPath`, the installer lists detected IDEs and asks for a path/number. An agent should obtain the user's choice in chat first and pass it explicitly. `-DelphiVersion` is optional but rejects a mismatched version/root pair.
 
-Установщик создаёт `.venv`, устанавливает MCP, обнаруживает зависимости, при необходимости получает закреплённые upstream-исходники и собирает их выбранной IDE. Затем собирает пакет ToolsAPI и **64-битный помощник паузы**, размещает их вместе в каталоге с хешем содержимого и регистрирует пакет только для BDS 23.0. Устанавливает навык и автоматически регистрирует MCP, если найден Codex CLI. Для другого клиента выдаёт готовый `mcp_config.json`.
+Installation creates `.venv`, installs MCP, discovers dependencies and acquires/builds selected upstream revisions when needed. It builds the ToolsAPI package and **64-bit pause helper**, places them together in a directory identified by a content hash, and registers the package only for BDS 23.0. It installs the skill and registers MCP automatically when Codex CLI is available. Other clients receive a generated `mcp_config.json`.
 
-**Пакет IDE сейчас проверен для BDS 23.0 / Win32 IDE.** Для другой выбранной версии не подменять её 23.0: использовать `-CompilerOnly` для компилятора/LSP либо сначала портировать и проверить пакет отладчика под её ABI. Компиляторы, наличие целевых платформ и возможности LSP проверяются по фактической установке.
+**The IDE package is validated for BDS 23.0 / Win32 IDE.** Do not silently substitute 23.0 for another selected version. Use `-CompilerOnly` for compiler/LSP operation, or first port and validate the debugger package against that release's ABI. Compiler/platform availability and LSP capabilities are checked against the actual installation.
 
-Полезные параметры:
+Useful options:
 
-| Параметр | Назначение |
+| Option | Purpose |
 |---|---|
-| `-IdePath` | Синоним `-DelphiPath`. |
-| `-Offline` | Использовать существующие установки/закреплённые checkout, без скачивания. |
-| `-SourcesRoot` | Где искать соседние `delphi-autopilot`, `DelphiRefactoringLight`, `EurekaLog7`. По умолчанию — родитель checkout MCP. |
-| `-LookupHome`, `-AutopilotExe`, `-EurekaLogPath`, `-RefactoringRoot` | Явные пути к уже установленным средствам. Ошибочный явный путь lookup/Autopilot не заменяется случайной установкой. |
-| `-BridgeDirectory` | Общий абсолютный каталог discovery для IDE и MCP. |
-| `-NoRegisterCodex` | Только файлы/пакет/универсальная конфигурация, без изменения регистрации Codex. |
-| `-IndexStdlib` | Создать отсутствующий полный индекс исходников выбранной IDE. Это отдельная длительная операция. Существующая библиотечная база сохраняется. |
-| `-CompilerOnly` | Без регистрации пакета IDE; выбранная версия используется для сборки и LSP. |
+| `-IdePath` | Alias for `-DelphiPath`. |
+| `-Offline` | Reuse existing installations/pinned checkouts without downloads. |
+| `-SourcesRoot` | Parent directory containing companion `delphi-autopilot`, `DelphiRefactoringLight`, `EurekaLog7` checkouts/installations; defaults to the MCP checkout's parent. |
+| `-LookupHome`, `-AutopilotExe`, `-EurekaLogPath`, `-RefactoringRoot` | Explicit existing companion paths. An invalid explicit lookup/Autopilot path does not silently select another installation. |
+| `-BridgeDirectory` | Shared absolute IDE/MCP discovery directory. |
+| `-NoRegisterCodex` | Install files/package and universal configuration without changing Codex registration. |
+| `-IndexStdlib` | Build a missing full source index for the selected IDE; a separate long-running operation. Existing library databases are preserved. |
+| `-CompilerOnly` | Skip IDE-package registration; use the selected release for compilation and LSP. |
 
-Полный RTL-индекс по умолчанию не создаётся. Проектный lookup/LSP работает после `lsp_index_workspace`; для CLI-поиска библиотечного API выполнить `library_index_command` из отчёта установки. Не принимать отсутствие индекса за отсутствие объявления. Для индексации используется FTS5, без обязательного Ollama. Не запускать несколько индексаторов одной базы.
+A full RTL index is not created by default. Project lookup/LSP works after `lsp_index_workspace`; for library CLI searches, run `library_index_command` from the installation report. A missing index does not imply a missing declaration. Indexing uses FTS5 without mandatory Ollama. Do not run concurrent indexers against one database.
 
-## Откуда брать средства
+## Dependency sources
 
-| Средство | Источник и установка | Роль |
+| Component | Source and installation | Role |
 |---|---|---|
-| Delphi | Собственная установка/лицензия Embarcadero. Путь и версию выбирает пользователь. | DCC/MSBuild, RTL/VCL/FMX, ToolsAPI и штатный `bin/DelphiLSP.exe`. |
-| delphi-lookup | Использовать [fork alexeydott/delphi-lookup](https://github.com/alexeydott/delphi-lookup); [JavierusTk](https://github.com/JavierusTk/delphi-lookup) — исходный upstream. Установщик сначала ищет `IDE/tools/delphi-lookup`, затем соседнюю установку; при отсутствии получает закреплённую ревизию fork с submodules и собирает три проекта в приватном каталоге. Нужны `sqlite3.dll`, `vec0.dll` и для hybrid каталог `LSP/*.py`. | CLI, самостоятельный индексный LSP и hybrid: native DelphiLSP + фоновые проектные индексы + read-only библиотечная база. |
-| Autopilot | Только [официальный репозиторий](https://github.com/GabrielOnDelphi/Autopilot-for-Delphi) или [официальные releases](https://github.com/GabrielOnDelphi/Autopilot-for-Delphi/releases). Установщик может собрать `Source/McpServer/Autopilot.Mcp.dproj`. | GUI-сценарии, RTTI, диалоги и проверки результата. Исполняемый MCP backend и bridge внутри тестируемого приложения — разные части. |
-| DelphiRefactoringLight | [fork alexeydott](https://github.com/alexeydott/DelphiRefactoringLight), [upstream jaenicke](https://github.com/jaenicke/DelphiRefactoringLight). Читать README выбранного checkout; для D12 у этого fork есть `install_D12.cmd` / `install.cmd 23.0`. Не запускать без аргумента установщик, по умолчанию выбирающий другую IDE. | Необязательный IDE expert с семантической проверкой кандидатов. Наш native LSP-мост не требует установки этого expert. Установщик MCP обнаруживает/получает его исходники для справки, но не меняет его регистрацию/горячие клавиши. |
-| EurekaLog | [Официальная загрузка](https://www.eurekalog.com/downloads_delphi), полная версия — через личный кабинет владельца лицензии. Выбрать поддержку нужной Delphi; для BDS 23.0 установленная интеграция называется `Packages/Studio29`. | Встраивание runtime/options/debug data, отчёты об ошибках и инструменты анализа. Сторонние лицензионные установщики автоматически не запускаются. |
-| EurekaLog Tools Pack | На той же официальной странице есть отдельный бесплатный Tools Pack. Указать фактический корень с `Bin`/`Bin64`. | ModuleInformer, ThreadsSnapshot и другие утилиты без компиляторной интеграции. Состояние `tools_only` не означает возможность `eurekalog_prepare/postprocess`. |
-| FastMM, если штатной диагностики недостаточно | [FastMM5](https://github.com/pleriche/FastMM5), для соответствующих старых проектов [FastMM4](https://github.com/pleriche/FastMM4). Это отдельная необязательная замена менеджера, не часть штатного режима MCP. | Расширенные allocation/free stacks, guards и проверки повреждения. См. [сценарии без EurekaLog](DEBUG_WITHOUT_EUREKALOG_RU.md). |
+| Delphi | The user's licensed Embarcadero installation; version/root explicitly selected. | DCC/MSBuild, RTL/VCL/FMX, ToolsAPI and native `bin/DelphiLSP.exe`. |
+| delphi-lookup | Use [alexeydott/delphi-lookup](https://github.com/alexeydott/delphi-lookup); [JavierusTk](https://github.com/JavierusTk/delphi-lookup) is the original upstream. The installer checks `IDE/tools/delphi-lookup`, then sibling installations; otherwise it obtains a resolved fork revision with submodules and builds three projects privately. Requires `sqlite3.dll`, `vec0.dll`, and `LSP/*.py` for hybrid. | CLI, standalone indexed LSP and hybrid native DelphiLSP plus background project indexes and a read-only library database. |
+| Autopilot | Obtain only from the [official repository](https://github.com/GabrielOnDelphi/Autopilot-for-Delphi) or [official releases](https://github.com/GabrielOnDelphi/Autopilot-for-Delphi/releases). The installer can build `Source/McpServer/Autopilot.Mcp.dproj`. | GUI scenarios, RTTI, dialogs and result assertions. The MCP backend and bridge linked into a test application are different components. |
+| DelphiRefactoringLight | [alexeydott fork](https://github.com/alexeydott/DelphiRefactoringLight), [jaenicke upstream](https://github.com/jaenicke/DelphiRefactoringLight). Read the selected checkout's README; this fork has `install_D12.cmd` / `install.cmd 23.0` for D12. Do not invoke an argument-free installer that defaults to another IDE. | Optional IDE expert for semantic candidate checks. This native LSP bridge does not require it. MCP installation discovers/acquires its source as a reference without changing expert registration or shortcuts. |
+| EurekaLog | [Official downloads](https://www.eurekalog.com/downloads_delphi); licensed versions through the owner's account. Select support for the intended Delphi. The installed BDS 23.0 integration is named `Packages/Studio29`. | Runtime/options/debug-data instrumentation, error reports and analysis utilities. Third-party licensed installers are not automatically executed. |
+| EurekaLog Tools Pack | Separate free Tools Pack on the same official page; supply its actual root containing `Bin`/`Bin64`. | ModuleInformer, ThreadsSnapshot and other utilities without compiler integration. `tools_only` does not enable `eurekalog_prepare/postprocess`. |
+| Optional FastMM | [FastMM5](https://github.com/pleriche/FastMM5), or [FastMM4](https://github.com/pleriche/FastMM4) for suitable older projects. It is an optional replacement manager, not MCP's stock mode. | Allocation/free stacks, guards and corruption checks. See [debugging without EurekaLog](DEBUG_WITHOUT_EUREKALOG_RU.md). |
 
-URL и правила выбора ревизий находятся в `scripts/setup_dependencies.py`. Для lookup при загрузке разрешается опубликованный `main` форка в конкретный SHA; он сохраняется в `dependencies/source-lock.json` и в `resolved_sources` отчёта. Offline использует записанный SHA и не угадывает ветку. Поэтому новые изменения main подхватятся после их публикации; незакоммиченные файлы с другой машины не считаются опубликованной версией. Для остальных исходников заданы фиксированные ревизии. Существующие пользовательские установки/репозитории не обновляются и не сбрасываются: `acquisition=existing`, `source_revision=null` честно отличают их от управляемой сборки.
+URLs and revision rules are in `scripts/setup_dependencies.py`. For acquired lookup source, published fork `main` is resolved to an exact SHA and recorded in `dependencies/source-lock.json` and report `resolved_sources`. Offline mode requires that recorded SHA rather than guessing a branch. Published updates can therefore be acquired on subsequent online installs; another machine's uncommitted files are not a published revision. Other sources use fixed revisions. Existing user installations/checkouts are not updated or reset: `acquisition=existing`, `source_revision=null` explicitly distinguish reuse from managed builds.
 
-Полученные исходники и локальные сборки хранятся в `%LOCALAPPDATA%/delphi-compiler-mcp/dependencies`; они не включаются в Git этого MCP. Каталог бинарников управляемого lookup включает SHA исходников и выбранную IDE, поэтому обновление не перезаписывает EXE активного старого сеанса. Для lookup установщик создаёт только необходимый alias **сгенерированного** `.res`, не меняя Pascal-исходники. Лицензии каждого upstream остаются применимыми; в частности Autopilot нужно получать от его автора, а не перепубликовывать вместе с MCP.
+Managed sources/builds live in `%LOCALAPPDATA%/delphi-compiler-mcp/dependencies` and are excluded from this repository. Managed lookup binary directories include source SHA and selected IDE, so updates do not overwrite an active old session's EXE. The lookup build creates only a necessary alias for a **generated** `.res`, preserving Pascal source. Each upstream license still applies; obtain Autopilot from its author instead of redistributing its binaries/source with MCP.
 
-Для обновления уже установленного lookup читать README выбранной ревизии fork: `git clone --recurse-submodules https://github.com/alexeydott/delphi-lookup.git`, затем `Tools/build-local.ps1 -DelphiRoot '<выбранная IDE>' -InstallDir '<lookup-home>' -Install`. Не запускать с авторскими путями по умолчанию на другой машине. Vendor-скрипт сохраняет предыдущие бинарники и не заменяет базу символов. MCP-bootstrap отмечает `hybrid_available` только при наличии Python-части рядом с EXE. Для hybrid нужен Python 3.11+; мост задаёт абсолютный `DELPHI_LOOKUP_PYTHON`, не ищет другой Python на PATH.
+For an existing lookup update, follow the selected fork revision's README: `git clone --recurse-submodules https://github.com/alexeydott/delphi-lookup.git`, then `Tools/build-local.ps1 -DelphiRoot '<selected-IDE>' -InstallDir '<lookup-home>' -Install`. Do not use author-machine default paths elsewhere. The vendor script backs up binaries and preserves the symbol database. Bootstrap reports `hybrid_available` only when the Python files accompany the EXE. Hybrid requires Python 3.11+; the bridge supplies an absolute `DELPHI_LOOKUP_PYTHON` instead of choosing another Python from PATH.
 
-## Что получает агент после установки
+## Installed agent configuration
 
-Конкретные пути печатаются в конце установки. Они также находятся в:
+Installation prints concrete paths. They are also recorded in:
 
-- `%LOCALAPPDATA%/delphi-compiler-mcp/active-installation.json` — активный выбор IDE/компонентов;
-- `%LOCALAPPDATA%/delphi-compiler-mcp/installations/<hash>/dependencies.json` и `mcp_config.json` — отдельный профиль выбранного корня IDE;
-- `%USERPROFILE%/.codex/skills/delphi-compiler-mcp/references/INSTALLATION.json` — те же данные рядом с навыком.
+- `%LOCALAPPDATA%/delphi-compiler-mcp/active-installation.json`: active IDE/component selection;
+- `%LOCALAPPDATA%/delphi-compiler-mcp/installations/<hash>/dependencies.json` and `mcp_config.json`: profile for one IDE root;
+- `%USERPROFILE%/.codex/skills/delphi-compiler-mcp/references/INSTALLATION.json`: the same configuration beside the skill.
 
-Установленная копия инструкций получает реальные пути этой машины. Шаблоны в Git и пример `mcp_config.json` не переписываются под каждого пользователя. Приоритет выбора IDE: явный аргумент, `DELPHI_PATH`, сохранённая установка, затем старый совместимый пример по умолчанию. На новой машине агент не должен полагаться на последний вариант.
+Installed instructions receive this machine's actual paths. Git templates and the example `mcp_config.json` are not rewritten per user. IDE selection precedence is explicit argument, `DELPHI_PATH`, saved installation, then the legacy compatibility default. Agents must not depend on that last fallback on a new machine.
 
-1. Прочитать `INSTALLATION.json`, `AGENTS.md`, схемы `tools/list`.
-2. Проверить `toolchain_info`: корень, `ide_version`, компиляторы и доступность проверенного пакета.
-3. Перезапустить только выбранную IDE для загрузки пакета. При необходимости открыть новый клиентский сеанс для MCP.
-4. Проверить `debug_discovery_info`, затем `debug_connect(ide_pid=...)` при нескольких IDE. Не читать/публиковать токены discovery.
-5. Перед Pascal-правками искать API lookup, читать актуальный исходник и собирать проект. При отсутствии библиотечной базы сначала построить её по записанной команде.
+1. Read `INSTALLATION.json`, `AGENTS.md` and `tools/list` schemas.
+2. Check `toolchain_info`: root, `ide_version`, compilers and validated-package availability.
+3. Restart only the selected IDE to load the package. Start a fresh MCP client session if necessary.
+4. Inspect `debug_discovery_info`, then `debug_connect(ide_pid=...)` when multiple IDEs exist. Never read/publish discovery tokens.
+5. Before Pascal edits, use lookup, inspect current source and compile the project. If the library database is absent, build it using the recorded command.
 
-## Краткие маршруты работы
+## Workflow routes
 
-DPT, OpenUnit, Lint и URL-протокол описаны в [DPT_RU.md](DPT_RU.md). Дополнительные параметры установки: `-DptExe`, `-JavaHome`, `-FitNesseHome`, `-NoRegisterDptProtocol`. Обычная установка собирает адаптированный DPT из исходников с отдельными SlimForDelphi/Java 21/FitNesse, регистрирует только пользовательский `dpt://` и сохраняет прежнюю регистрацию. CLI `RECENT/LATEST` не используется для выбора чужой Delphi; каждый project/lint вызов проверяет выбранный root. Профиль содержит реальные пути и SHA-256 линтера. Для исключения блокировок DPT разворачивается в отдельный каталог с хешем бинарника. Глобальные Java/PATH и регистрации других IDE не меняются.
+[DPT_RU.md](DPT_RU.md) covers DPT, OpenUnit, Lint and URL routing. Additional installation options are `-DptExe`, `-JavaHome`, `-FitNesseHome` and `-NoRegisterDptProtocol`. Normal installation builds adapted DPT with separate SlimForDelphi/Java 21/FitNesse, registers only per-user `dpt://`, and backs up the old handler. CLI `RECENT/LATEST` is not used to select another Delphi; project/lint requests validate the selected root. The profile records actual paths and the linter SHA-256. DPT uses a binary-hash directory to avoid overwriting loaded tools. Global Java/PATH and other IDE registrations are preserved.
 
-Опубликованный lookup main проверен на ревизии `c5f93a7890ae1618ee468558f6daa5a6dc8dc059`; bootstrap записывает фактически полученный SHA и разворачивает отдельную папку с EXE и `LSP/*.py`. При повторной online-установке разрешается актуальный main; offline требует уже полученную ревизию. Чужие checkout не сбрасываются. Общую базу библиотек не заменять проектным индексом. Отдельный lookup MCP для этого адаптера не нужен.
+Lookup validation is recorded at published revision `599c5597bdd89c6497759ec64a2d1773d0c662f2`; bootstrap always records the SHA it actually acquires and deploys a separate directory with EXEs and `LSP/*.py`. A subsequent online install resolves current main; offline requires an acquired revision. Other checkouts are not reset. Never replace the shared library database with a project index. This adapter does not require a separate lookup MCP registration.
 
-Codex-регистрация дополнительно задаёт `tool_timeout_sec=300` для `delphi-compiler-mcp` (либо сохраняет большее значение). `scripts/configure_codex.py` обновляет TOML через сохраняющий комментарии parser и атомарную замену. Путь берётся из `CODEX_HOME` либо `%USERPROFILE%/.codex`. Остальные записи MCP не меняются. У других клиентов вручную выставить лимит больше `request_timeout`, возвращаемого hybrid connect. Параметры восстановления и выбор `bin64/DelphiLSP.exe` для больших моделей описаны в [AGENTS.md](../AGENTS.md#hybrid-recovery-and-client-deadline) и [FAQ_RU.md](FAQ_RU.md).
+Codex registration sets `tool_timeout_sec=300` for `delphi-compiler-mcp`, preserving a larger existing value. `scripts/configure_codex.py` edits TOML with a comment-preserving parser and atomic replacement. It locates configuration through `CODEX_HOME` or `%USERPROFILE%/.codex`; other MCP entries are preserved. Other clients need a deadline longer than hybrid connect's returned `request_timeout`. Recovery and `bin64/DelphiLSP.exe` for large models are documented in [AGENTS.md](../AGENTS.md#hybrid-recovery-and-client-deadline) and [FAQ_RU.md](FAQ_RU.md).
 
-| Задача | Последовательность |
+| Task | Sequence |
 |---|---|
-| Сборка | `toolchain_info` → `compile(project, platform, config)` → проверить `success`, диагностические строки и полный лог. |
-| Точка останова/локальные | Debug-сборка → `debug_prepare_project` → source breakpoint → `debug_launch` → `debug_wait_for_stop` → stack/evaluate → continue/step. |
-| Пауза Win64 | `debug_pause` → дождаться фактического `stopped`. Помощник находится рядом с BPL; отсутствие файла даёт явную ошибку. Остановка может быть в системном break-in потоке без Pascal-строки; выбрать нужный thread для стека/известных выражений. |
-| Навигация | `.delphilsp.json` от выбранной IDE → native `lsp_connect` → definition/hover/implementation/completion. Координаты: 0-based, UTF-16. |
-| Поиск символов/кандидатов ссылок | `lsp_index_workspace` → lookup backend → workspace symbols/references. Затем проверить кандидатов актуальным исходником и native definition; не выполнять механический rename по совпадению текста. |
-| GUI | Подключить `Autopilot.Bridge.Vcl` или `.Fmx`, search path `Source/Bridge`, define `AUTOPILOT`; вызвать `StartBridge` и завершить `StopBridge`. `gui_backend_info` → attach → явный PID → inspect/click/read/assert. Для IDE нужен её отдельный Autopilot IDE bridge. |
-| Ошибка вне IDE | EurekaLog prepare/build/postprocess/module-info → воспроизведение → новый отчёт с совпадающими build/symbol IDs. |
-| Нет EurekaLog | Штатные breakpoint/stack/evaluator и методы памяти из [отдельной инструкции](DEBUG_WITHOUT_EUREKALOG_RU.md). |
+| Compilation | `toolchain_info` → `compile(project, platform, config)` → check `success`, diagnostics and full log. |
+| Breakpoint/locals | Debug build → `debug_prepare_project` → source breakpoint → `debug_launch` → `debug_wait_for_stop` → stack/evaluate → continue/step. |
+| Ordinary IDE F9 | Open the selected Debug project, rebuild if settings changed, set a source breakpoint, press F9 and verify automatic source/value resolution. See [troubleshooting](DEBUG_TROUBLESHOOTING_RU.md). |
+| Win64 pause | `debug_pause` → observed `stopped`. The helper is beside the BPL; missing files produce an explicit error. A system break-in may have no Pascal line; inspect the intended thread's stack/known expressions. |
+| Navigation | Selected IDE's `.delphilsp.json` → native `lsp_connect` → definition/hover/implementation/completion; zero-based UTF-16 positions. |
+| Symbol/reference candidates | `lsp_index_workspace` → lookup backend → workspace symbols/references. Verify candidates in current source/native definition; no mechanical text-match rename. |
+| GUI | Link `Autopilot.Bridge.Vcl` or `.Fmx`, add `Source/Bridge` search path and `AUTOPILOT`; call `StartBridge`, then `StopBridge` on shutdown. `gui_backend_info` → attach → explicit PID → inspect/click/read/assert. The IDE needs its separate Autopilot IDE bridge. |
+| Failure outside IDE | EurekaLog prepare/build/postprocess/module-info → reproduce → fresh report with matching build/symbol IDs. |
+| No EurekaLog | Native breakpoints/stack/evaluator and memory workflows in [the dedicated guide](DEBUG_WITHOUT_EUREKALOG_RU.md). |
 
-## Реальные службы и права
+## Services and elevation
 
-SCM-тест запускается отдельно: `python scripts/test_scm.py --prepare` печатает manifest; затем из повышенного процесса выполнить `python scripts/test_scm.py --run <manifest>`. Подготовка не требует администратора. Создание служб требует Windows UAC. Elevated worker включает `SeDebugPrivilege` только в собственном токене для доступа к диагностируемой службе; глобальная политика безопасности не меняется.
+Run SCM acceptance separately: `python scripts/test_scm.py --prepare` prints a manifest, then run `python scripts/test_scm.py --run <manifest>` in an elevated process. Preparation needs no administrator rights; service creation requires Windows UAC. The elevated worker enables `SeDebugPrivilege` only in its own token to inspect its test service, without global policy changes.
 
-Тест создаёт только `DelphiMcpTest_<run-id>_*` под `LocalService`, выдаёт ей доступ только к временной fixture и папке отчётов, проверяет Session 0/PID/account, нормальную остановку и код ошибки/report, затем удаляет службы. При зависании сохраняет snapshot и завершает лишь проверенный PID своей fixture. `--cleanup <manifest>` предназначен только для оставшихся служб того же запуска.
+The test creates only `DelphiMcpTest_<run-id>_*` services under `LocalService`, grants access only to its fixture/report directories, checks Session 0/PID/account, normal shutdown and failure code/report, then deletes the services. On a hang it retains a snapshot and terminates only the verified fixture PID. `--cleanup <manifest>` applies only to that run's remaining services.
 
-Для сырого `StartServiceCtrlDispatcher` callback поток создан Windows, а не `TThread`. В нашем проверенном EurekaLog-сценарии нужны `System.IsMultiThread := True` до запуска dispatcher и явная активация EurekaLog **в service worker**, с восстановлением его прежнего состояния. Не активировать обработчик во всех чужих системных потоках. Без активации тест выявил fallback RTL-handler → `TThread.Synchronize` → зависание, потому что основной поток занят SCM dispatcher. `SvcMgr`-служба требует своего штатного Service profile и собственного сценария.
+A raw `StartServiceCtrlDispatcher` callback is a Windows-created thread, not `TThread`. The verified EurekaLog scenario sets `System.IsMultiThread := True` before dispatch and explicitly enables EurekaLog **inside the service worker**, restoring its previous state afterward. Do not enable handlers in unrelated system threads. Without thread activation, the test found fallback RTL handling → `TThread.Synchronize` → hang while the main thread remained in the SCM dispatcher. `SvcMgr` requires its own Service profile and lifecycle scenario.
 
+`dpt_build_and_run` performs one selected build/run; `dpt_export_build_environment` exports a private environment/manifest. `rsm_backend_info` and `rsm_analyze` read procedures, locals, types, imports and source metadata with explicit static-address limits. The installer builds DPT, RsmDesk and the inspector; `-RsmExe`, `--rsm-exe` or `DELPHI_RSM_INSPECTOR_EXE` selects another inspector. Details, exit codes, export licensing and provenance: [DPT_RU.md](DPT_RU.md).
 
-DPT build management: `dpt_build_and_run` собирает и запускает выбранный EXE одной операцией, `dpt_export_build_environment` экспортирует частное окружение с manifest. RsmDesk: `rsm_backend_info` и `rsm_analyze` читают процедуры/locals/types/imports/source из RSM, с явными ограничениями статических адресов. Установщик собирает DPT, RsmDesk и inspector; `-RsmExe` / `--rsm-exe` / `DELPHI_RSM_INSPECTOR_EXE` задаёт другой inspector. Подробности, аргументы, exit codes, лицензирование экспорта и provenance: [DPT_RU.md](DPT_RU.md).
-
-
-После обновления пакета перезапустить нужную IDE. Проверенный порядок запуска, RSM, debugger source paths, design packages и диагностика CPU view: [DEBUG_TROUBLESHOOTING_RU.md](DEBUG_TROUBLESHOOTING_RU.md). Для реального проекта в изолированной IDE доступен `scripts/start_test_ide.py --with-user-packages`; стандартный launcher без этого флага предназначен для минимальных fixtures.
+Restart the intended IDE after updating its package. For RSM, source paths, design packages and CPU view, follow [DEBUG_TROUBLESHOOTING_RU.md](DEBUG_TROUBLESHOOTING_RU.md). `scripts/start_test_ide.py --with-user-packages` supports real projects in an isolated copied profile; the default launcher targets minimal fixtures.

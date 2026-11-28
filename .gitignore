@@ -23,3 +23,6 @@ rad_plugin/*.vrc
 bridges/rsm_inspector/*.res
 bridges/rsm_inspector/*.vrc
 *.before-eurekalog-*.bak
+
+# Local originals retained during documentation translation
+docs/*.ru.md
