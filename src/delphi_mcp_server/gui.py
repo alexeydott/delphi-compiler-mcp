@@ -13,6 +13,8 @@ from typing import Any
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from .toolchain import installed_configuration
+
 
 def decode_result(response, artifacts: Path) -> dict:
     texts, images = [], []
@@ -48,10 +50,12 @@ class AutopilotAdapter:
         self.debugger = debugger
         self.executable = Path(
             executable
-            or os.environ.get(
-                "AUTOPILOT_MCP_EXE",
-                r"D:\tools\delphi-autopilot\Source\McpServer\Win32_Release\Autopilot.Mcp.exe",
-            )
+            or os.environ.get("AUTOPILOT_MCP_EXE")
+            or installed_configuration()
+            .get("components", {})
+            .get("autopilot", {})
+            .get("executable")
+            or r"D:\tools\delphi-autopilot\Source\McpServer\Win32_Release\Autopilot.Mcp.exe"
         ).resolve()
         self.artifacts = (
             Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
@@ -125,7 +129,11 @@ class AutopilotAdapter:
         pid = args.get("pid")
         if tool != "attach" and (not isinstance(pid, int) or pid <= 0):
             raise ValueError("An explicit target pid is required")
-        if self.debugger.rpc.writer is not None and pid:
+        if (
+            self.debugger.rpc.writer is not None
+            and pid
+            and pid != getattr(self.debugger, "ide_pid", None)
+        ):
             status = await self.debugger.call("debug/status")
             if status.get("process_id") == pid and status["state"] in (
                 "stopped",

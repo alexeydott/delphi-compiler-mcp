@@ -94,10 +94,16 @@ class JsonRpcClient:
 
 
 class DebuggerBridge:
-    def __init__(self, root: Path, discovery_dir: Path | None = None):
+    def __init__(
+        self,
+        root: Path,
+        discovery_dir: Path | None = None,
+        ide_version: str | None = None,
+    ):
         self.root = root.resolve()
+        self.version = ide_version or self.root.name
         self.discovery_dir, self.discovery_source = bridge_directory(
-            discovery_dir, self.root.name
+            discovery_dir, self.version
         )
         self.rpc = JsonRpcClient()
         self.ide_pid = None
@@ -173,7 +179,7 @@ class DebuggerBridge:
         @mcp.tool()
         async def debug_set_bridge_directory(directory: str) -> dict[str, Any]:
             """Change this MCP server's bridge lookup directory and disconnect. Does not move files or reconfigure a running IDE; configure its publisher with installer --bridge-dir/environment/registry."""
-            path, source = bridge_directory(directory, self.root.name)
+            path, source = bridge_directory(directory, self.version)
             await self.close()
             self.discovery_dir, self.discovery_source = path, source
             return {"directory": str(path), "disconnected": True}
@@ -258,7 +264,7 @@ class DebuggerBridge:
             (
                 "debug_pause",
                 "pause",
-                "Request IDE pause. Confirm with debug_wait_for_stop; blocked kernel waits may not stop until execution returns to user code.",
+                "Pause Win32 through ToolsAPI or Win64 through its installed native break-in helper and a temporary IDE breakpoint. Confirm with debug_wait_for_stop; a Windows break-in can stop on a synthetic thread without a Pascal source line.",
             ),
             (
                 "debug_stop",

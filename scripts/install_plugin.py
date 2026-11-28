@@ -10,6 +10,7 @@ import winreg
 from pathlib import Path
 
 from delphi_mcp_server.server import DelphiMCPServer
+from delphi_mcp_server.toolchain import Toolchain
 
 
 async def install(root: Path, bridge_dir: Path | None = None):
@@ -18,7 +19,10 @@ async def install(root: Path, bridge_dir: Path | None = None):
     if root.name.lower() in ("bin", "bin64"):
         root = root.parent
     root = root.resolve()
-    if root.name != "23.0" or not (root / "bin/designide290.bpl").is_file():
+    if (
+        Toolchain(root).ide_version != "23.0"
+        or not (root / "bin/designide290.bpl").is_file()
+    ):
         raise ValueError(
             "IDE package is verified for RAD Studio 12 / BDS 23.0 (Win32 IDE) only"
         )
@@ -30,7 +34,18 @@ async def install(root: Path, bridge_dir: Path | None = None):
     if not result["success"]:
         raise RuntimeError(json.dumps(result, ensure_ascii=False))
     source = repo / "rad_plugin/out/23.0/Win32/Release/DelphiMcpDebugger.bpl"
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    helper = await server._compile_project(
+        str(repo / "helpers/DelphiMcpWin64Pause.dpr"),
+        platform="Win64",
+        config="Release",
+        rebuild=True,
+    )
+    if not helper["success"]:
+        raise RuntimeError(json.dumps(helper, ensure_ascii=False))
+    helper_path = Path(helper["output_dir"]) / "DelphiMcpWin64Pause.exe"
+    package_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    helper_digest = hashlib.sha256(helper_path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(source.read_bytes() + helper_path.read_bytes()).hexdigest()
     destination = (
         Path(os.environ["LOCALAPPDATA"])
         / "delphi-compiler-mcp/23.0/Win32"
@@ -40,6 +55,8 @@ async def install(root: Path, bridge_dir: Path | None = None):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not destination.exists():
         shutil.copy2(source, destination)
+    if not (destination.parent / helper_path.name).exists():
+        shutil.copy2(helper_path, destination.parent)
     # A hash-specific path allows an installed, loaded package to keep working
     # while the next version is installed for the next IDE restart.
     key_path = r"Software\Embarcadero\BDS\23.0\Known Packages"
@@ -70,7 +87,9 @@ async def install(root: Path, bridge_dir: Path | None = None):
         json.dumps(
             {
                 "package": str(destination),
-                "sha256": digest,
+                "sha256": package_digest,
+                "helper_sha256": helper_digest,
+                "bundle_sha256": digest,
                 "registry": "HKCU\\" + key_path,
                 "build_log": result["log"],
             },

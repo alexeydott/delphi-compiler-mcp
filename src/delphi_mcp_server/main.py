@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import __version__
 from .server import DelphiMCPServer
 
 
@@ -22,7 +23,7 @@ Examples:
     parser.add_argument(
         "--version",
         action="version",
-        version="%(prog)s 2.0.0",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "--transport",

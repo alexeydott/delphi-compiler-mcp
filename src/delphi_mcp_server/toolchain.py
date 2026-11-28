@@ -4,13 +4,36 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import json
 import os
 import re
 import subprocess
 import tempfile
+from functools import cached_property
 from pathlib import Path
 
 DEFAULT_DELPHI = Path(r"D:\Embarcadero RAD Studio\23.0")
+
+
+def installed_configuration() -> dict:
+    profile = (
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+        / "delphi-compiler-mcp/active-installation.json"
+    )
+    if not profile.is_file():
+        return {}
+    data = json.loads(profile.read_text(encoding="utf-8-sig"))
+    root = Path(data["delphi_root"])
+    if not root.is_absolute():
+        raise ValueError(
+            "Installed Delphi path must be absolute; rerun the installer with the selected IDE"
+        )
+    return data
+
+
+def installed_delphi() -> Path | None:
+    data = installed_configuration()
+    return Path(data["delphi_root"]) if data else None
 
 
 def decode_output(data: bytes) -> str:
@@ -28,10 +51,28 @@ def decode_output(data: bytes) -> str:
 class Toolchain:
     def __init__(self, root: Path | None = None):
         self.root = Path(
-            root or os.environ.get("DELPHI_PATH") or DEFAULT_DELPHI
+            root
+            or os.environ.get("DELPHI_PATH")
+            or installed_delphi()
+            or DEFAULT_DELPHI
         ).resolve()
         if self.root.name.lower() in ("bin", "bin64"):
             self.root = self.root.parent
+
+    @cached_property
+    def ide_version(self) -> str:
+        """Read installation metadata; directory names are not a version contract."""
+        rsvars = self.root / "bin/rsvars.bat"
+        if rsvars.is_file():
+            match = re.search(
+                r"(?im)^@?\s*SET\s+BDSCOMMONDIR\s*=.*[\\/](\d+\.\d+)\s*$",
+                decode_output(rsvars.read_bytes()),
+            )
+            if match:
+                return match[1]
+        if re.fullmatch(r"\d+\.\d+", self.root.name):
+            return self.root.name
+        raise ValueError("Cannot determine BDS version from selected IDE rsvars.bat")
 
     def compiler(self, platform: str) -> Path:
         if platform not in ("Win32", "Win64"):

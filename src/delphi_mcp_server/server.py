@@ -44,7 +44,9 @@ class DelphiMCPServer:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.log_file = log_file
         logging.basicConfig(level=logging.DEBUG if debug else logging.INFO)
-        self.debugger = DebuggerBridge(self.toolchain.root, bridge_dir)
+        self.debugger = DebuggerBridge(
+            self.toolchain.root, bridge_dir, self.toolchain.ide_version
+        )
         self.eurekalog = EurekaLogTools(self.toolchain, eurekalog_path)
         self.gui = AutopilotAdapter(self.debugger, autopilot_exe)
         self.lsp = LspBridge(self.toolchain, lsp_exe, lookup_home)
@@ -71,6 +73,8 @@ class DelphiMCPServer:
             env = await asyncio.to_thread(self.toolchain.environment)
             return {
                 "delphi_root": str(self.toolchain.root),
+                "ide_version": self.toolchain.ide_version,
+                "debugger_package_supported": self.toolchain.ide_version == "23.0",
                 "bds": env["BDS"],
                 "common_dir": env.get("BDSCOMMONDIR"),
                 "dcc32": str(self.toolchain.compiler("Win32")),

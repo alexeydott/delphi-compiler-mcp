@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from .toolchain import Toolchain, run_process
+from .toolchain import Toolchain, installed_configuration, run_process
 
 
 class LspError(RuntimeError):
@@ -173,6 +173,17 @@ class LspBridge:
         lookup_home: Path | None = None,
     ):
         self.toolchain = toolchain
+        configured = (
+            {}
+            if lookup_home or os.environ.get("DELPHI_LOOKUP_HOME")
+            else installed_configuration()
+        )
+        configured_lookup = (
+            configured.get("components", {}).get("lookup", {}).get("home")
+            if configured.get("delphi_root")
+            and Path(configured["delphi_root"]).resolve() == toolchain.root
+            else None
+        )
         self.executable = Path(
             executable
             or os.environ.get(
@@ -182,7 +193,8 @@ class LspBridge:
         self.lookup_home = Path(
             lookup_home
             or os.environ.get(
-                "DELPHI_LOOKUP_HOME", str(toolchain.root / "tools/delphi-lookup")
+                "DELPHI_LOOKUP_HOME",
+                configured_lookup or str(toolchain.root / "tools/delphi-lookup"),
             )
         ).resolve()
         self.rpc = LspClient()

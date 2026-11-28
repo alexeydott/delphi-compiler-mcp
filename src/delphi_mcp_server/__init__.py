@@ -4,7 +4,7 @@ A Model Context Protocol (MCP) server that enables compilation of Delphi/Object 
 projects within Cursor IDE, providing seamless integration with RAD Studio compilers.
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __author__ = "Delphi MCP Team"
 __email__ = "support@delphi-mcp.dev"
 

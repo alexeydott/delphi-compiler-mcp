@@ -13,7 +13,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from .toolchain import Toolchain, decode_output, run_process
+from .services import service_evidence
+from .toolchain import Toolchain, decode_output, installed_configuration, run_process
 
 
 def pe_platform(path: Path) -> str:
@@ -59,11 +60,17 @@ class EurekaLogTools:
     def __init__(self, toolchain: Toolchain, root: Path | None = None):
         self.toolchain = toolchain
         self.root = Path(
-            root or os.environ.get("EUREKALOG_PATH", r"D:\tools\EurekaLog7")
+            root
+            or os.environ.get("EUREKALOG_PATH")
+            or installed_configuration()
+            .get("components", {})
+            .get("eurekalog", {})
+            .get("root")
+            or r"D:\tools\EurekaLog7"
         ).resolve()
 
     def package(self) -> Path:
-        if self.toolchain.root.name != "23.0":
+        if self.toolchain.ide_version != "23.0":
             raise ValueError("EurekaLog integration validates BDS 23.0 / Studio29 only")
         path = self.root / "Packages/Studio29/ecc32.exe"
         if not path.is_file():
@@ -79,7 +86,14 @@ class EurekaLogTools:
         ]
         return {
             "root": str(self.root),
-            "postprocessor": str(self.package()),
+            "postprocessor": str(self.root / "Packages/Studio29/ecc32.exe")
+            if (self.root / "Packages/Studio29/ecc32.exe").is_file()
+            and self.toolchain.ide_version == "23.0"
+            else None,
+            "instrumentation_available": (
+                self.root / "Packages/Studio29/ecc32.exe"
+            ).is_file()
+            and self.toolchain.ide_version == "23.0",
             "libraries": {
                 p: str(self.root / f"Lib/{p}/Release/Studio29")
                 for p in ("Win32", "Win64")
@@ -284,6 +298,11 @@ class EurekaLogTools:
             return {
                 "success": code == 0 and config_code == 0,
                 "process_id": int(match[1]) if match else None,
+                **(
+                    service_evidence(service_name)
+                    if code == 0 and config_code == 0
+                    else {}
+                ),
                 "status_exit_code": code,
                 "config_exit_code": config_code,
                 "status": status,

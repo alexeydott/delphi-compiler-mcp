@@ -1,4 +1,4 @@
-unit Mcp.Debugger;
+﻿unit Mcp.Debugger;
 
 interface
 
@@ -59,6 +59,7 @@ type
     FLaunchRequested: Boolean;
     FLaunchTick: UInt64;
     FAttached, FDetachOnReset: Boolean;
+    FPauseBreakpoint: IOTABreakpoint;
     function Handle(const Method: string; P: TJSONObject): TJSONValue;
     function Status: TJSONObject;
     function ProcessRequired(Stopped: Boolean): IOTAProcess;
@@ -67,6 +68,10 @@ type
     function JsonBreakpoint(const BP: IOTABreakpoint): TJSONObject;
     function FindBreakpoint(const FileName: string; Line: Integer): IOTABreakpoint;
     procedure ClearEvalThread;
+    procedure ClearPauseBreakpoint;
+    function PauseHelperPath: string;
+    function RunPauseHelper(const Arguments: string): TJSONObject;
+    function PauseWin64(const Proc: IOTAProcess): TJSONObject;
   public
     constructor Create;
     destructor Destroy; override;
@@ -102,7 +107,7 @@ begin
     Registry := TRegistry.Create(KEY_READ);
     try
       Registry.RootKey := HKEY_CURRENT_USER;
-      if Registry.OpenKeyReadOnly('Software\DelphiCompilerMCP\' + ExtractFileName(FRoot)) and
+      if Registry.OpenKeyReadOnly('Software\DelphiCompilerMCP\23.0') and
         Registry.ValueExists('BridgeDirectory') then Directory := Registry.ReadString('BridgeDirectory');
     finally
       Registry.Free;
@@ -155,6 +160,7 @@ begin
     FServices.RemoveNotifier(FNotifierIndex);
   FNotifier := nil;
   ClearEvalThread;
+  ClearPauseBreakpoint;
   FRpc.Free;
   if (FDiscovery <> '') and TFile.Exists(FDiscovery) then TFile.Delete(FDiscovery);
   FEvaluation.Free;
@@ -185,6 +191,105 @@ begin
   end;
 end;
 
+procedure TDebuggerBridge.ClearPauseBreakpoint;
+begin
+  if FPauseBreakpoint = nil then Exit;
+  FServices.RemoveBreakpoint(FPauseBreakpoint);
+  FPauseBreakpoint := nil;
+end;
+
+function TDebuggerBridge.RunPauseHelper(const Arguments: string): TJSONObject;
+var Helper, OutputFile, Command: string; Startup: TStartupInfo;
+  Child: TProcessInformation; Code: DWORD; Value: TJSONValue;
+begin
+  Helper := PauseHelperPath;
+  if not TFile.Exists(Helper) then
+    raise Exception.Create('Win64 pause helper is missing; reinstall the IDE package: ' + Helper);
+  OutputFile := TPath.GetTempFileName;
+  try
+    Command := '"' + Helper + '" ' + Arguments + ' "' + OutputFile + '"';
+    UniqueString(Command);
+    FillChar(Startup, SizeOf(Startup), 0);
+    Startup.cb := SizeOf(Startup);
+    Startup.dwFlags := STARTF_USESHOWWINDOW;
+    Startup.wShowWindow := SW_HIDE;
+    FillChar(Child, SizeOf(Child), 0);
+    if not CreateProcess(PChar(Helper), PChar(Command), nil, nil, False,
+      CREATE_NO_WINDOW, nil, nil, Startup, Child) then RaiseLastOSError;
+    try
+      if WaitForSingleObject(Child.hProcess, 5000) <> WAIT_OBJECT_0 then
+      begin
+        TerminateProcess(Child.hProcess, 124);
+        WaitForSingleObject(Child.hProcess, 1000);
+        raise Exception.Create('Win64 pause helper timed out; outcome unknown, inspect debugger state before retrying');
+      end;
+      if not GetExitCodeProcess(Child.hProcess, Code) then RaiseLastOSError;
+    finally
+      CloseHandle(Child.hThread);
+      CloseHandle(Child.hProcess);
+    end;
+    Value := TJSONObject.ParseJSONValue(TFile.ReadAllText(OutputFile, TEncoding.UTF8));
+    if not (Value is TJSONObject) then
+    begin
+      Value.Free;
+      raise Exception.Create('Invalid Win64 pause helper response');
+    end;
+    Result := TJSONObject(Value);
+    if (Code <> 0) or not Result.GetValue<Boolean>('success', False) then
+    begin
+      Command := Result.GetValue<string>('error', 'Win64 pause helper failed');
+      Result.Free;
+      raise Exception.Create(Command);
+    end;
+  finally
+    TFile.Delete(OutputFile);
+  end;
+end;
+
+function TDebuggerBridge.PauseHelperPath: string;
+begin
+  Result := TPath.Combine(ExtractFileDir(GetModuleName(FindHInstance(@Register))), 'DelphiMcpWin64Pause.exe');
+end;
+
+function TDebuggerBridge.PauseWin64(const Proc: IOTAProcess): TJSONObject;
+var Info, Reply: TJSONObject; Addr, Base: TOTAAddress; I: Integer;
+  Found: Boolean; Pid: DWORD; PM: IOTAProcessModule;
+begin
+  if FPauseBreakpoint <> nil then raise Exception.Create('A Win64 pause is already pending; await its stop');
+  Pid := Proc.OSProcessId;
+  Info := RunPauseHelper('inspect ' + UIntToStr(Pid));
+  try
+    Addr := StrToUInt64('$' + Info.GetValue<string>('break_address'));
+    Base := StrToUInt64('$' + Info.GetValue<string>('module_base'));
+    Found := False;
+    for I := 0 to Proc.ProcessModuleCount - 1 do
+    begin
+      PM := Proc.ProcessModules[I];
+      if SameText(ExtractFileName(PM.GetModuleFileName), 'ntdll.dll') and (PM.GetBaseAddress = Base) then Found := True;
+    end;
+    if not Found or (Info.GetValue<DWORD>('pid') <> Pid) then
+      raise Exception.Create('Windows module/debuggee identity mismatch');
+    for I := 0 to FServices.AddressBkptCount - 1 do
+      if FServices.AddressBkpts[I].Address = Addr then
+        raise Exception.Create('An existing breakpoint occupies the Windows break-in entry; preserving it');
+    if (FServices.CurrentProcess = nil) or (FServices.CurrentProcess.OSProcessId <> Pid) or
+      (Proc.ProcessState <> psRunning) then raise Exception.Create('Debuggee state changed before pause');
+    FPauseBreakpoint := FServices.NewAddressBreakpoint(Addr, 1, atExecute, Proc);
+    if FPauseBreakpoint = nil then raise Exception.Create('IDE refused the temporary pause breakpoint');
+    try
+      Reply := RunPauseHelper('break ' + UIntToStr(Pid) + ' ' + Info.GetValue<string>('creation_key'));
+      Reply.Free;
+    except
+      ClearPauseBreakpoint;
+      raise;
+    end;
+    Event('debug/pauseRequested', TJSONObject.Create.AddPair('process_id', TJSONNumber.Create(Pid)));
+    Result := TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True)).AddPair('method', 'win64_break_in');
+  finally
+    Info.Free;
+  end;
+end;
+
 procedure TDebuggerBridge.Event(const Kind: string; Data: TJSONObject);
 begin
   Inc(FEventId);
@@ -200,14 +305,24 @@ begin
   Result.AddPair('thread_id', TJSONNumber.Create(Thread.OSThreadID));
   Result.AddPair('name', Thread.ThreadName);
   Result.AddPair('state', GetEnumName(TypeInfo(TOTAThreadState), Ord(Thread.State)));
-  Result.AddPair('file', Thread.CurrentFile);
-  Result.AddPair('line', TJSONNumber.Create(Thread.CurrentLine));
+  if Thread.State = tsStopped then
+  begin
+    Result.AddPair('file', Thread.CurrentFile);
+    Result.AddPair('line', TJSONNumber.Create(Thread.CurrentLine));
+  end
+  else
+  begin
+    Result.AddPair('file', '');
+    Result.AddPair('line', TJSONNumber.Create(0));
+  end;
 end;
 
 function TDebuggerBridge.Status: TJSONObject;
-var P: IOTAProcess; Caps: TJSONArray; BinaryKind: DWORD;
+var P: IOTAProcess; Caps: TJSONArray;
 begin
   P := FServices.CurrentProcess;
+  if (P = nil) or (P.ProcessState in [psStopped, psException, psFault, psNoProcess, psTerminated]) then
+    ClearPauseBreakpoint;
   Result := TJSONObject.Create;
   Result.AddPair('pid', TJSONNumber.Create(GetCurrentProcessId));
   Result.AddPair('delphi_root', FRoot);
@@ -222,17 +337,17 @@ begin
   end;
   Result.AddPair('event_sequence', TJSONNumber.Create(FEventId));
   Result.AddPair('bridge_directory', ExtractFileDir(FDiscovery));
+  Result.AddPair('win64_pause_helper', PauseHelperPath);
+  Result.AddPair('win64_pause_helper_available', TJSONBool.Create(TFile.Exists(PauseHelperPath)));
+  Result.AddPair('address_breakpoint_count', TJSONNumber.Create(FServices.AddressBkptCount));
   Caps := TJSONArray.Create;
   Caps.Add('launch').Add('attach').Add('continue').Add('stop')
     .Add('step_over').Add('step_into').Add('step_out').Add('source_breakpoints')
     .Add('conditional_breakpoints').Add('threads').Add('stack_trace')
     .Add('evaluate').Add('deferred_evaluate').Add('events');
   Result.AddPair('capabilities', Caps);
-  Result.AddPair('limitations', TJSONObject.Create.AddPair('pause_win64',
-    'Unsupported on tested BDS 23.0; use source breakpoints or ThreadsSnapshot.'));
-  if (P <> nil) and (P.ProcessState in [psRunning, psStopped, psException, psFault]) and
-    GetBinaryType(PChar(P.ExeName), BinaryKind) and (BinaryKind = SCS_32BIT_BINARY) then
-    Caps.Add('pause');
+  Caps.Add('pause');
+  Result.AddPair('pause_pending', TJSONBool.Create(FPauseBreakpoint <> nil));
   if (P <> nil) and not (P.ProcessState in [psNothing, psTerminated, psNoProcess]) then
   begin
     Result.AddPair('process_id', TJSONNumber.Create(P.OSProcessId));
@@ -320,13 +435,13 @@ var
   CanModify: Boolean;
   Address: TOTAAddress;
   Size, Value: LongWord;
-  BinaryKind: DWORD;
   EvalResult: TOTAEvaluateResult;
   StackState: TOTACallStackState;
   Project: IOTAProject;
   Actions: IOTAActionServices;
   Editors: IOTAEditorServices;
   EditActions: IOTAEditActions;
+  PM: IOTAProcessModule;
 begin
   if Method = 'debug/status' then Exit(Status);
   if Method = 'debug/pollEvents' then
@@ -503,17 +618,14 @@ begin
   begin
     Proc := ProcessRequired(False);
     if Proc.ProcessState <> psRunning then raise Exception.Create('Debuggee must be running');
-    if not GetBinaryType(PChar(Proc.ExeName), BinaryKind) then RaiseLastOSError;
-    if BinaryKind = SCS_64BIT_BINARY then
-      Exit(TJSONObject.Create.AddPair('supported', TJSONBool.Create(False))
-        .AddPair('accepted', TJSONBool.Create(False))
-        .AddPair('reason', 'BDS 23.0 Win64 pause is unreliable in acceptance tests. Use source breakpoints; collect a matching ThreadsSnapshot for blocked/hung processes.'));
+    if Proc.GetProcessType in [optWin64, optWin64x] then Exit(PauseWin64(Proc));
     Proc.Pause;
   end
   else if (Method = 'debug/stop') or (Method = 'debug/detach') then
   begin
     Proc := ProcessRequired(False);
     ClearEvalThread;
+    ClearPauseBreakpoint;
     if (Method = 'debug/detach') or (FAttached and FDetachOnReset) then Proc.Detach
     else Proc.Terminate;
   end
@@ -523,6 +635,7 @@ begin
     Proc := ProcessRequired(True);
     if FPending then raise Exception.Create('Wait for pending evaluation before resuming');
     ClearEvalThread;
+    ClearPauseBreakpoint;
     if Method = 'debug/continue' then Proc.Run(ormRun)
     else if Method = 'debug/stepOver' then Proc.Run(ormStmtStepOver)
     else if Method = 'debug/stepInto' then Proc.Run(ormStmtStepInto)
