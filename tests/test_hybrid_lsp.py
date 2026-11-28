@@ -21,6 +21,25 @@ async def call(server, name, **args):
     return (await server.mcp.call_tool(name, args))[1]
 
 
+@pytest.mark.parametrize("backend", ["hybrid", "lookup", "delphi"])
+async def test_workspace_search_reports_candidate_provenance(backend):
+    server = DelphiMCPServer()
+    server.lsp.backend = backend
+    server.lsp.capabilities = {"workspaceSymbolProvider": True}
+    symbols = [
+        {"name": "ExampleOne", "kind": 12},
+        {"name": "ExampleTwo", "kind": 12},
+    ]
+    server.lsp.rpc.request = AsyncMock(return_value=symbols)
+    result = await call(server, "lsp_workspace_symbols", query="Example", limit=1)
+    assert result["result"] == symbols[:1] and result["truncated"]
+    assert result["provenance"] == ("native" if backend == "delphi" else "index")
+    assert result["approximate"] is (backend != "delphi")
+    server.lsp.rpc.request.assert_awaited_once_with(
+        "workspace/symbol", {"query": "Example"}
+    )
+
+
 async def wait_index(server):
     for _ in range(200):
         status = (await call(server, "lsp_index_status"))["status"]

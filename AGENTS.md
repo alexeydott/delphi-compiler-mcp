@@ -45,6 +45,8 @@ The server obtains a child-only environment from the selected `rsvars.bat`, remo
 
 ## Discovery and IDE debugger
 
+For repeated source prompts, CPU view, stale DCUs or incorrect object fields, follow [docs/DEBUG_TROUBLESHOOTING_RU.md](docs/DEBUG_TROUBLESHOOTING_RU.md). Debug builds produce matching RSM sidecars for external-build/attach workflows. Verify known values at a real Pascal breakpoint before using evaluated addresses; source-path resolution alone does not validate symbols.
+
 `--bridge-dir` overrides `DELPHI_MCP_BRIDGE_DIR`, then shared `HKCU\Software\DelphiCompilerMCP\23.0\BridgeDirectory`, then `%LOCALAPPDATA%\delphi-compiler-mcp\bridges`. The IDE reads environment/shared registry/default in that order. Configure its publisher with `scripts/install.ps1 -BridgeDirectory <absolute-path>` and restart the IDE. `debug_discovery_info` shows the effective lookup; `debug_set_bridge_directory` changes lookup for this MCP instance only. It does not move files or reconfigure a running IDE.
 
 Discovery files contain tokens: do not print, commit or paste their contents. Each IDE uses its own dynamic loopback port and PID file. `debug_connect` checks liveness, authentication and selected-installation identity; several live IDEs require `ide_pid`.
@@ -86,6 +88,8 @@ Hybrid navigation includes `provenance="native"|"index"` and `approximate`. An i
 The standalone `backend="lookup"` remains available: `lsp_index_workspace(workspace)` creates/updates `%LOCALAPPDATA%\delphi-lookup\mcp-<workspace-hash>\symbols.db`. The updated standalone server also accepts unsaved text when it advertises synchronization, but indexed declarations can remain stale. Older servers without sync reject unsaved text explicitly. Hybrid uses its own `lsp-<workspace-hash>` state directory outside Git; the common RTL/library DB stays read-only in both modes. Verify index candidates in current source/native navigation before refactoring. Avoid duplicate native/hybrid sessions for one large project.
 
 The design draws on the existing Delphi-LSP-MCP projects and local DelphiRefactoringLight: isolated project settings, native `serverType="agent"`, document versions, capability honesty, bounded requests and transport recovery. Their claims for other Delphi releases are not assumed to hold here. See [docs/RESEARCH.md](docs/RESEARCH.md). `lsp_disconnect` closes only this session; no rename/applyEdit operation is exposed.
+
+`lsp_workspace_symbols` explicitly reports `provenance` and `approximate`: lookup/hybrid workspace search produces indexed candidates, including when its native model is connected. Native provenance identifies the provider, not a guarantee against compiler bugs. In DelphiLSP 23.0, `declaration` inside a routine can toggle the enclosing routine's declaration rather than resolve the identifier under the cursor. For a callee, use `definition`, hover and signature help at the original use site; read the returned source and verify overload parameters. Do not rewrite a returned location using a text-name heuristic.
 
 ### Hybrid recovery and client deadline
 

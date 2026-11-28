@@ -99,3 +99,6 @@ SCM-тест запускается отдельно: `python scripts/test_scm.p
 
 
 DPT build management: `dpt_build_and_run` собирает и запускает выбранный EXE одной операцией, `dpt_export_build_environment` экспортирует частное окружение с manifest. RsmDesk: `rsm_backend_info` и `rsm_analyze` читают процедуры/locals/types/imports/source из RSM, с явными ограничениями статических адресов. Установщик собирает DPT, RsmDesk и inspector; `-RsmExe` / `--rsm-exe` / `DELPHI_RSM_INSPECTOR_EXE` задаёт другой inspector. Подробности, аргументы, exit codes, лицензирование экспорта и provenance: [DPT_RU.md](DPT_RU.md).
+
+
+После обновления пакета перезапустить нужную IDE. Проверенный порядок запуска, RSM, debugger source paths, design packages и диагностика CPU view: [DEBUG_TROUBLESHOOTING_RU.md](DEBUG_TROUBLESHOOTING_RU.md). Для реального проекта в изолированной IDE доступен `scripts/start_test_ide.py --with-user-packages`; стандартный launcher без этого флага предназначен для минимальных fixtures.

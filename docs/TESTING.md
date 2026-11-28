@@ -57,6 +57,8 @@ SCM acceptance is separate and elevated: prepare/run `scripts/test_scm.py` as de
 
 Reports are in ignored `tests/artifacts`: `pytest.xml`, `native-Win32.xml`, `native-Win64.xml`, `coverage.json`, `live-debug.json`, `gui-debug-results.json`, `eurekalog-results.json`, `test-run.json`, and full logs. See [VALIDATION.md](VALIDATION.md) for the measured acceptance result and remaining external/platform limits.
 
+Workspace-symbol responses must carry provider/candidate provenance even when hybrid native navigation is available. The regression reproduced missing `provenance` for all three backend labels before the fix; tests independently check result truncation and `approximate`, including an advertised native workspace-symbol provider. Fresh stdio clients and the installed MCP registration are checked separately from in-process unit calls. Private application configurations, names and acceptance reports remain outside tracked files.
+
 
 ## DPT, RsmDesk and data-breakpoint acceptance
 
@@ -67,3 +69,7 @@ Reports are in ignored `tests/artifacts`: `pytest.xml`, `native-Win32.xml`, `nat
 `test_protocol.py` exercises URL escaping, file/member ambiguity, profile selection, startup discovery, authentication failures and timeouts. Actual Windows shell activation was separately checked against the owned IDE. `test_codex_config.py` verifies atomic TOML changes and preservation of unrelated entries/comments/larger timeouts.
 
 `scripts/test_data_breakpoints.py` uses the actual IDE in both target architectures: conditions, repeated-value writes, pointer slots, four hardware slots, disabled/pass-count configuration, native guards, UInt64 addresses above 4 GiB and cleanup on stop/natural exit. `debug_open_unit` verifies the actual editor file/line. The combined IDE runner executes this script after live_debug; a handshake alone cannot satisfy it.
+
+`scripts/test_source_paths.py` uses fresh stdio MCP sessions for both Win32/Win64, verifies the prepared source directories and real object-field/local values, and checks output 83. Run launch and `--attach` modes in separate owned IDEs. The fixture disables project RemoteDebug so an external Debug rebuild must supply a fresh RSM. `test_project_properties.py` compiles project switches with literal semicolons/percent signs, verifies runtime output and RSM sidecars, and rejects reserved properties without editing the project. Build scripts sharing output directories must run sequentially.
+
+`test_installer.py` invokes the real PowerShell entry point with a missing lookup directory containing spaces. It requires the explicit dependency-validation error, rather than argparse rejecting a concatenated option/path; failure happens before package/profile installation. A full offline installer run with the selected installed companions separately verifies successful argument forwarding and deployment.

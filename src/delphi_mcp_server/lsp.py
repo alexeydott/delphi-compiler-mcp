@@ -581,12 +581,14 @@ class LspBridge:
 
                 return query
 
-            mcp.tool(
-                name=name,
-                description="LSP "
+            description = (
+                "LSP "
                 + method
-                + ": zero-based line and UTF-16 character; reads synchronized buffer, reports unsupported capabilities.",
-            )(make_query(method, cap))
+                + ": zero-based line and UTF-16 character; reads synchronized buffer, reports unsupported capabilities."
+            )
+            if method == "declaration":
+                description += " DelphiLSP 23.0 can toggle the enclosing routine's declaration. Use definition/hover/signature help at the original use site to resolve the callee; verify returned signatures."
+            mcp.tool(name=name, description=description)(make_query(method, cap))
 
         @mcp.tool()
         async def lsp_document_symbols(file: str) -> dict[str, Any]:
@@ -619,6 +621,8 @@ class LspBridge:
             return {
                 "supported": True,
                 "backend": self.backend,
+                "provenance": "native" if self.backend == "delphi" else "index",
+                "approximate": self.backend != "delphi",
                 "result": (result or [])[:limit],
                 "truncated": len(result or []) > limit,
             }

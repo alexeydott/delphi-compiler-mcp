@@ -99,3 +99,14 @@ For stock Delphi exceptions, leaks and memory corruption investigation without E
 [PR #2](https://github.com/unununununununun/delphi-compiler-mcp/pull/2) provided the initial debugger direction; its draft API/lifecycle defects were replaced with code validated against the installed ToolsAPI. Related projects and adopted design ideas are documented in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 MIT for this repository's original code; see [LICENSE](LICENSE). Delphi, EurekaLog and Autopilot remain separate dependencies under their own licenses.
+
+
+For repeated source prompts, stale DCUs, incorrect values after attach or missing form classes, follow the verified [debugging troubleshooting guide](docs/DEBUG_TROUBLESHOOTING_RU.md). Debug MSBuild builds produce RSM sidecars; `debug_prepare_project` returns the applied source directories and unresolved macros. Project feature switches can be passed through `compile`/`build` `msbuild_properties` without editing project files.
+
+The object/source-path regression runs through fresh stdio MCP clients on both targets. Set `$ownedIdePid` and `$bridgeDirectory` from the launcher output:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\test_source_paths.py --ide-pid $ownedIdePid --bridge-dir $bridgeDirectory
+# Repeat in another fresh owned IDE for external-build/attach:
+.\.venv\Scripts\python.exe scripts\test_source_paths.py --ide-pid $ownedIdePid --bridge-dir $bridgeDirectory --attach
+```

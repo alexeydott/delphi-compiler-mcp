@@ -5,6 +5,8 @@ description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate 
 
 # Delphi compiler and diagnostics
 
+For source-file prompts, CPU view, incorrect fields after attach or missing designer classes, read [references/docs/DEBUG_TROUBLESHOOTING_RU.md](references/docs/DEBUG_TROUBLESHOOTING_RU.md). Use a fresh Debug rebuild with matching RSM, prepare the selected project/PID, inspect returned source paths and verify known values before trusting memory addresses.
+
 Read [references/AGENTS.md](references/AGENTS.md), the client-independent workflow copied by the installer. When using the source checkout before installation, read its root [AGENTS.md](../../AGENTS.md) instead. It contains the build/debug loop, configurable bridge discovery, Autopilot scenario rules, EurekaLog/WinSDK diagnostic selection, four application scenarios and test requirements.
 
 On a new machine, ask the user which Delphi version and IDE root to use before installation. Do not copy a path from another workstation or silently choose the newest IDE. Reuse an explicit choice already made in this conversation. Run `scripts/install.ps1 -DelphiPath <chosen-root> -DelphiVersion <BDS-version>` from the checkout; read [references/docs/INSTALL_RU.md](references/docs/INSTALL_RU.md) for dependency sources and setup options.
