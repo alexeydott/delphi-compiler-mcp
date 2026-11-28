@@ -1,5 +1,9 @@
 # Coverage and failure contracts
 
+`tests/test_agent_preparation.py` compiles the prepared project without external feature switches on Win32/Win64, checks Debug versus Release runtime output, inherited defines, UTF-8 BOM, exact backups/idempotence and configuration refusals. `tests/test_agent_indexing.py` builds and refreshes an isolated CLI database, searches an actual declaration and checks SQLite integrity without embedding services.
+
+`scripts/test_agent_f9.py` loads the actual installed debugger and Autopilot BPLs in an owned copied IDE profile and checks their loaded paths. Ordinary F9 alone builds/launches a generic prepared application on Win32/Win64. The agent dismisses a startup dialog before main-form creation, clicks a button, reads field 41, steps to 42, resumes, verifies GUI 42 and closes the application. No manual startup, external compile or debug_launch is used. Evidence is `tests/artifacts/agent-f9-results.json`; generated project data stays ignored. Run it after installation, separately from scripts that rebuild shared helper outputs.
+
 The default runner starts with `coverage erase`, runs pytest under branch coverage, builds/runs the native Win32/Win64 suite, combines subprocess coverage and enforces `coverage report --fail-under=100`. Old coverage data cannot turn a partial run into a pass. No production module is omitted and no uncovered branch is marked `no cover` to satisfy the gate.
 
 The percentage measures **Python statements and branches in every module under `src/delphi_mcp_server`**. It does not measure Pascal line coverage or certify all external Windows/Delphi/vendor implementations. Native plugin behavior is checked separately against compiled binaries and the live selected IDE. Do not describe the Python percentage as 100% Pascal coverage.

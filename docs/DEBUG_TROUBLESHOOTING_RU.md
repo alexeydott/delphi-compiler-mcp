@@ -4,6 +4,8 @@ These workflows are verified with BDS 23.0 for Win32 and Win64. On another machi
 
 ## Ordinary F9 in a fresh IDE
 
+To make this route autonomous rather than dependent on manual startup steps, prepare both IDE and application bridges using [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md). Its project helper persists the required Debug settings; guarded bridge startup must run before the dialogs the agent needs to operate.
+
 1. Restart the selected IDE with its matching debugger package and required design packages. Open the intended `.dproj` through the IDE, select the required Debug configuration/platform, and set a breakpoint on an executable Pascal line.
 2. After changes to defines, compiler version or DCU paths, build the project in that IDE. A native IDE build supplies the compiler's in-memory debug tables. An external build/attach workflow additionally needs matching RSM, as described below; a source-path change does not replace symbol tables.
 3. Press F9 from the editor and wait for compilation and actual process creation. For Autopilot IDE automation, discover the editor form and send `F9` there; sending a shortcut to a different form does not prove the Run action executed. A long synchronous GUI request may return `started=true` while compilation continues. Inspect the IDE/process before another action.

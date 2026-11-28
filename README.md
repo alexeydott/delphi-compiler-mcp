@@ -4,6 +4,8 @@ Local MCP server for **Delphi builds, real IDE debugging, optional EurekaLog dia
 
 Start with **[AGENTS.md](AGENTS.md)** for client-independent workflows and the GUI, DLL, console and service scenarios. **[docs/VALIDATION.md](docs/VALIDATION.md)** records what was actually tested and the remaining limits.
 
+For a complete agent investigation, use **[docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md)**: isolated lookup indexing, compiler navigation, persistent Debug/F9 instrumentation, autonomous startup dialogs and GUI control, breakpoint inspection, and complementary DPT/RSM/memory diagnostics. `scripts/prepare_agent_project.py` previews/applies project settings without rewriting application startup.
+
 ## Install on Windows
 
 Python 3.10+, Git and a licensed Delphi installation are required. **First ask which Delphi version and IDE root the user wants.** Reuse an explicit choice already made; the example path below belongs to this development workstation and is not a universal default. Detailed setup, dependency sources and usage: **[docs/INSTALL_RU.md](docs/INSTALL_RU.md)**.
@@ -18,9 +20,11 @@ The selected root and discovered component paths are saved in `%LOCALAPPDATA%\de
 
 The package/helper are installed together in an immutable hash-specific directory under LocalAppData. Registration changes only the selected, supported IDE's Known Packages. Start/restart that IDE to load the package; a running IDE retains its old package. A fresh client session may be needed to discover newly registered tools.
 
+Normal BDS 23.0 installation also builds and registers the official Autopilot IDE bridge in its own hash-specific directory. `components.ide_autopilot` records the actual package and required restart. `-SkipIdeAutopilot` opts out without unregistering existing packages; compiler-only installation skips it. The IDE bridge and MCP executable do not automatically instrument application projects: use the workflow's Debug configuration and guarded early application startup.
+
 No global Python/PATH/compiler changes are made. Other IDE versions are not registered. `toolchain_info` verifies the selected absolute compiler paths and child-only `rsvars.bat` environment; an invalid selected installation fails instead of using PATH.
 
-To uninstall registrations, close relevant IDEs, run `.venv\Scripts\python.exe scripts\uninstall_plugin.py --delphi-path '<selected-root>'` and `codex mcp remove delphi-compiler-mcp`. Files, reports, unrelated packages and IDE settings are retained.
+To uninstall this tool's debugger and IDE Autopilot registrations, close relevant IDEs, run `.venv\Scripts\python.exe scripts\uninstall_plugin.py --delphi-path '<selected-root>'` and `codex mcp remove delphi-compiler-mcp`. Files, reports, unrelated packages and IDE settings are retained. Previous registrations remain in the per-package backup JSON for deliberate restoration.
 
 ## Configurable discovery and external tools
 
@@ -110,3 +114,12 @@ The object/source-path regression runs through fresh stdio MCP clients on both t
 # Repeat in another fresh owned IDE for external-build/attach:
 .\.venv\Scripts\python.exe scripts\test_source_paths.py --ide-pid $ownedIdePid --bridge-dir $bridgeDirectory --attach
 ```
+
+
+After full installation, run the complete GUI and autonomous F9 checks sequentially with:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_tests.py --gui --agent-f9
+```
+
+`--agent-f9` uses actual installed packages and generic generated fixtures, checks early-dialog automation and field/GUI values on both targets, and preserves unrelated IDEs. `tests/artifacts/agent-f9-results.json` records evidence.

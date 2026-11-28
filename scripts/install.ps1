@@ -9,6 +9,7 @@ param(
     [switch]$SkipStdlibIndex,
     [switch]$IndexStdlib,
     [switch]$CompilerOnly,
+    [switch]$SkipIdeAutopilot,
     [switch]$NoRegisterDptProtocol,
     [string]$SourcesRoot,
     [string]$LookupHome,
@@ -100,6 +101,23 @@ if (-not $CompilerOnly) {
     & $pythonExe @pluginArgs
     if ($LASTEXITCODE -ne 0) { throw 'IDE package installation failed' }
 }
+$ideAutopilotReport = Join-Path $stateDirectory 'ide-autopilot.json'
+if (-not $CompilerOnly -and -not $SkipIdeAutopilot) {
+    if ($dependencies.components.autopilot.status -ne 'ready') {
+        throw 'IDE automation requires Autopilot sources. Install the companion or explicitly use -SkipIdeAutopilot.'
+    }
+    & $pythonExe (Join-Path $PSScriptRoot 'install_ide_autopilot.py') --delphi-path $DelphiPath --source-root $dependencies.components.autopilot.source_root --output $ideAutopilotReport
+    if ($LASTEXITCODE -ne 0) { throw 'Autopilot IDE bridge installation failed; inspect the build log or explicitly use -SkipIdeAutopilot.' }
+    $ideAutopilot = Get-Content -LiteralPath $ideAutopilotReport -Raw | ConvertFrom-Json
+} else {
+    $ideAutopilot = @{ status = 'skipped'; reason = 'CompilerOnly or SkipIdeAutopilot selected; F9 GUI automation requires an IDE bridge.' }
+}
+$dependencies.components | Add-Member -NotePropertyName ide_autopilot -NotePropertyValue $ideAutopilot -Force
+$dependencies | Add-Member -NotePropertyName agent_workflow -NotePropertyValue @{
+    guide = (Join-Path $repoRoot 'docs\AGENT_WORKFLOW.md')
+    project_preparation_script = (Join-Path $PSScriptRoot 'prepare_agent_project.py')
+} -Force
+[System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 $skillSource = Join-Path $repoRoot 'skills\delphi-compiler-mcp'
 $skillDestination = Join-Path $env:USERPROFILE '.codex\skills\delphi-compiler-mcp'
 New-Item -ItemType Directory -Path $skillDestination -Force | Out-Null

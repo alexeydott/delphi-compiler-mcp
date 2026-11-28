@@ -1,5 +1,7 @@
 # Installation and selecting Delphi on another machine
 
+For an agent's complete indexing, ordinary Debug/F9, autonomous GUI and diagnostic loop, follow [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md). The installer records its guide and preparation helper in `agent_workflow`.
+
 On first installation, ask: **Which Delphi version and IDE root should this project use? If several versions are installed, which one do you want?** Treat the answer as the user's selection. Do not copy the author's `D:\Embarcadero RAD Studio\23.0` or `D:\tools` locations as universal defaults. During ordinary work, reuse the recorded installation until the user selects another.
 
 The installer reads the BDS version from `bin/rsvars.bat`, not the directory name. Delphi 12 can therefore reside in `C:\Dev\RAD Studio` without a `23.0` directory. To switch IDEs, rerun installation with the new path. It updates MCP commands and installed skill paths while preserving the user's PATH and other IDE registrations.
@@ -33,6 +35,7 @@ Useful options:
 | `-NoRegisterCodex` | Install files/package and universal configuration without changing Codex registration. |
 | `-IndexStdlib` | Build a missing full source index for the selected IDE; a separate long-running operation. Existing library databases are preserved. |
 | `-CompilerOnly` | Skip IDE-package registration; use the selected release for compilation and LSP. |
+| `-SkipIdeAutopilot` | Skip building/registering the Autopilot IDE bridge. This does not unregister an existing bridge; IDE GUI automation then needs a separately configured package. |
 
 A full RTL index is not created by default. Project lookup/LSP works after `lsp_index_workspace`; for library CLI searches, run `library_index_command` from the installation report. A missing index does not imply a missing declaration. Indexing uses FTS5 without mandatory Ollama. Do not run concurrent indexers against one database.
 
@@ -55,6 +58,8 @@ Managed sources/builds live in `%LOCALAPPDATA%/delphi-compiler-mcp/dependencies`
 For an existing lookup update, follow the selected fork revision's README: `git clone --recurse-submodules https://github.com/alexeydott/delphi-lookup.git`, then `Tools/build-local.ps1 -DelphiRoot '<selected-IDE>' -InstallDir '<lookup-home>' -Install`. Do not use author-machine default paths elsewhere. The vendor script backs up binaries and preserves the symbol database. Bootstrap reports `hybrid_available` only when the Python files accompany the EXE. Hybrid requires Python 3.11+; the bridge supplies an absolute `DELPHI_LOOKUP_PYTHON` instead of choosing another Python from PATH.
 
 ## Installed agent configuration
+
+For BDS 23.0, normal installation builds the official `Source/IdeBridge/Autopilot.IdeBridge.dproj` using the selected Win32 IDE toolchain, deploys a hash-specific package and records `components.ide_autopilot`. Restart that IDE and verify its actual PID through Autopilot. The application independently requires Debug-only defines/search paths and a guarded startup/shutdown lifetime. The project helper previews/applies those persistent settings for F9; it does not edit the DPR. See the complete workflow before claiming autonomous startup. Compiler-only mode skips IDE packages; if Autopilot source is unavailable, full installation reports the reason rather than silently claiming IDE automation.
 
 Installation prints concrete paths. They are also recorded in:
 

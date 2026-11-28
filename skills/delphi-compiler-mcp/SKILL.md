@@ -5,6 +5,8 @@ description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate 
 
 # Delphi compiler and diagnostics
 
+For a complete research/debug task, read [references/docs/AGENT_WORKFLOW.md](references/docs/AGENT_WORKFLOW.md). It connects isolated lookup indexing to native navigation, prepares persistent Debug/F9 instrumentation, starts the application bridge before startup dialogs when needed, and alternates verified GUI actions with breakpoint inspection. Read `agent_workflow` and `components.ide_autopilot` in the installation profile for actual helper/package paths. Preview/apply project settings through the recorded helper; inspect DPR startup separately. External MSBuild switches alone do not enable automation for a later ordinary F9.
+
 For source-file prompts, CPU view, incorrect fields after attach or missing designer classes, read [references/docs/DEBUG_TROUBLESHOOTING_RU.md](references/docs/DEBUG_TROUBLESHOOTING_RU.md). Use a fresh Debug rebuild with matching RSM, prepare the selected project/PID, inspect returned source paths and verify known values before trusting memory addresses.
 
 Read [references/AGENTS.md](references/AGENTS.md), the client-independent workflow copied by the installer. When using the source checkout before installation, read its root [AGENTS.md](../../AGENTS.md) instead. It contains the build/debug loop, configurable bridge discovery, Autopilot scenario rules, EurekaLog/WinSDK diagnostic selection, four application scenarios and test requirements.

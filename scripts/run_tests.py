@@ -145,6 +145,16 @@ async def main(args):
             ],
             check=True,
         )
+    if args.agent_f9:
+        subprocess.run(
+            [sys.executable, "-m", "coverage", "run", "--parallel-mode", "scripts/test_agent_f9.py"],
+            check=True,
+        )
+        agent_report = json.loads((artifacts / "agent-f9-results.json").read_text(encoding="utf-8"))
+        assert agent_report["success"] and len(agent_report["scenarios"]) == 2
+        assert {row["platform"] for row in agent_report["scenarios"]} == {"Win32", "Win64"}
+        assert all(row["passed"] and row["startup_dialog_automated"] for row in agent_report["scenarios"])
+        results.append({"suite": "agent_f9", "report": str(artifacts / "agent-f9-results.json"), "platforms": 2})
     if args.scm_results:
         scm = json.loads(Path(args.scm_results).read_text(encoding="utf-8"))
         assert scm["success"] and scm["services_removed"], scm
@@ -182,6 +192,7 @@ if __name__ == "__main__":
     parser.add_argument("--bridge-dir")
     parser.add_argument("--eurekalog", action="store_true")
     parser.add_argument("--gui", action="store_true")
+    parser.add_argument("--agent-f9", action="store_true", help="Installed IDE/application bridges and autonomous ordinary F9 on Win32/Win64")
     parser.add_argument(
         "--scm-results", help="Previously completed elevated SCM acceptance JSON"
     )

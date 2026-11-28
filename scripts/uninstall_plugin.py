@@ -31,7 +31,7 @@ with winreg.CreateKey(
         candidate = Path(name)
         if (
             candidate.is_absolute()
-            and candidate.name.lower() == "delphimcpdebugger.bpl"
+            and candidate.name.lower() in ("delphimcpdebugger.bpl", "autopilot.idebridge290.bpl")
             and candidate.resolve().is_relative_to(root)
         ):
             names.append(name)

@@ -2,6 +2,8 @@
 
 This file is the client-independent entry point. Use the MCP tool schemas returned by the installed server; examples below name tools, not shell commands. Never invent `mcp call` CLI syntax. Installation and test commands are in [README.md](README.md).
 
+For an end-to-end investigation, follow [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md): isolated lookup indexing/native navigation, persisted Debug settings for ordinary F9, early application Autopilot startup, PID-specific GUI control, alternating GUI actions with debugger stops, and selection of DPT/RSM/EurekaLog/native-memory diagnostics. Installing the Autopilot MCP executable alone does not instrument either the IDE or an application. Use `scripts/prepare_agent_project.py` to preview/apply scoped project settings; inspect and adapt the entry point separately before claiming autonomous startup.
+
 ## Environment and evidence
 
 - On a new machine, ask which **Delphi version and IDE root** the user wants. Reuse a selection already authorized in the conversation. Never infer a universal path from this workstation's `D:\Embarcadero RAD Studio\23.0` example or silently select the newest IDE. Run the installer with the chosen `-DelphiPath` and optional checked `-DelphiVersion`; see [docs/INSTALL_RU.md](docs/INSTALL_RU.md) for dependency sources and setup.
