@@ -19,6 +19,7 @@ async def main(args):
     os.chdir(root)
     artifacts = root / "tests/artifacts"
     artifacts.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, "-m", "coverage", "erase"], check=True)
     result = subprocess.run(
         [
             sys.executable,
@@ -55,7 +56,7 @@ async def main(args):
         report = ET.parse(folder / "native-results.xml").getroot()
         assert (
             code == 0
-            and report.attrib["total"] == "10"
+            and report.attrib["total"] == "17"
             and report.attrib["errors"] == "0"
             and report.attrib["failures"] == "0"
         ), output
@@ -66,7 +67,7 @@ async def main(args):
             {
                 "suite": "native",
                 "platform": platform,
-                "passed": 10,
+                "passed": 17,
                 "build_log": built["log"],
             }
         )
@@ -134,7 +135,9 @@ async def main(args):
         ],
         check=True,
     )
-    subprocess.run([sys.executable, "-m", "coverage", "report"], check=True)
+    subprocess.run(
+        [sys.executable, "-m", "coverage", "report", "--fail-under=100"], check=True
+    )
     (artifacts / "test-run.json").write_text(
         json.dumps(results, indent=2), encoding="utf-8"
     )

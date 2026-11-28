@@ -11,6 +11,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from delphi_mcp_server.debugger import BridgeError, DebuggerBridge, JsonRpcClient
 from delphi_mcp_server.toolchain import Toolchain
 
 
@@ -56,6 +57,44 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                 return value
 
             await call("debug_connect", ide_pid=ide_pid)
+            discovery = DebuggerBridge(
+                Toolchain().root, Path(bridge_dir) if bridge_dir else None
+            )
+            endpoint = next(e for e in discovery.endpoints() if e["pid"] == ide_pid)
+
+            async def native_error(method, params, expected):
+                rpc = JsonRpcClient()
+                try:
+                    await rpc.connect(endpoint)
+                    try:
+                        await rpc.call(method, params)
+                    except BridgeError as error:
+                        assert expected in str(error), (method, str(error))
+                        results.append(
+                            {
+                                "native_error": method,
+                                "expected": expected,
+                                "observed": str(error),
+                            }
+                        )
+                    else:
+                        raise AssertionError(
+                            "Native plugin accepted invalid request: " + method
+                        )
+                finally:
+                    await rpc.close()
+
+            for method in ("continue", "pause", "threads", "stepOver"):
+                await native_error("debug/" + method, {}, "No active debuggee")
+            await native_error("debug/attach", {"process_id": 0}, "Invalid process ID")
+            await native_error(
+                "debug/launch",
+                {"project": str(source.parent / "Missing.dproj")},
+                "Project not found",
+            )
+            await native_error("debug/unknown", {}, "Unknown method")
+            await native_error("debug/pollEvents", {"max_items": 0}, "max_items")
+            assert (await call("debug_status"))["state"] == "no_process"
             for platform in platforms:
                 await call(
                     "debug_prepare_project",
@@ -73,6 +112,32 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                 stop = await call("debug_wait_for_stop", timeout=15)
                 assert stop["state"] == "stopped", stop
                 assert stop["thread"]["line"] == line("BREAK_CALL"), stop
+                before = await call("debug_list_breakpoints")
+                await native_error("debug/pause", {}, "must be running")
+                await native_error(
+                    "debug/launch",
+                    {"project": str(source.with_suffix(".dproj"))},
+                    "already active",
+                )
+                await native_error(
+                    "debug/stackTrace", {"thread_id": 4294967295}, "Thread not found"
+                )
+                await native_error("debug/stackTrace", {"max_frames": 0}, "max_frames")
+                await native_error(
+                    "debug/evaluate", {"expression": ""}, "Invalid expression"
+                )
+                await native_error(
+                    "debug/evaluationResult",
+                    {"evaluation_id": -1},
+                    "expired or unknown",
+                )
+                await native_error(
+                    "debug/removeBreakpoint",
+                    {"file": str(source), "line": 1000000},
+                    "Breakpoint not found",
+                )
+                assert await call("debug_list_breakpoints") == before
+                assert (await call("debug_status"))["state"] == "stopped"
                 value = await call("debug_evaluate", expression="Value")
                 while value["status"] == "pending":
                     await asyncio.sleep(0.1)

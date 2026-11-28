@@ -17,7 +17,7 @@ begin
     Runner.AddLogger(TDUnitXConsoleLogger.Create);
     Runner.AddLogger(TDUnitXXMLNUnitFileLogger.Create(ExtractFilePath(ParamStr(0)) + 'native-results.xml'));
     Results := Runner.Execute;
-    if Results.AllPassed and (Results.PassCount = 10) and (Results.TestCount = 10) then ExitCode := 0
+    if Results.AllPassed and (Results.PassCount = 17) and (Results.TestCount = 17) then ExitCode := 0
     else ExitCode := 1;
   except
     on E: Exception do Writeln(E.ClassName, ': ', E.Message);

@@ -120,4 +120,5 @@ async def test_connect_and_reconnect(fake_bridge, tmp_path):
     assert (await b.connect(123))["pid"] == 123
     await b.rpc.close()
     assert (await b.call("debug/status"))["state"] == "stopped"
+    assert (await b.call("debug/status"))["pid"] == 123
     await b.close()

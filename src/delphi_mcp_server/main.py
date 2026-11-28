@@ -97,7 +97,7 @@ Examples:
 
         if args.transport == "stdio":
             server.run_stdio()
-        elif args.transport == "http":
+        else:
             server.run_http(host=args.host, port=args.port)
 
     except KeyboardInterrupt:
