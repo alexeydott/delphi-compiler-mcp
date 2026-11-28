@@ -1,0 +1,55 @@
+# Coverage and failure contracts
+
+The default runner starts with `coverage erase`, runs pytest under branch coverage, builds/runs the native Win32/Win64 suite, combines subprocess coverage and enforces `coverage report --fail-under=100`. Old coverage data cannot turn a partial run into a pass. No production module is omitted and no uncovered branch is marked `no cover` to satisfy the gate.
+
+The percentage measures **Python statements and branches in every module under `src/delphi_mcp_server`**. It does not measure Pascal line coverage or certify all external Windows/Delphi/vendor implementations. Native plugin behavior is checked separately against compiled binaries and the live selected IDE. Do not describe the Python percentage as 100% Pascal coverage.
+
+## Test design
+
+| Boundary / prepared state | Action | Independent expected result / postconditions |
+|---|---|---|
+| Selected real compiler; bare source, project, package and group project | Compile/build with explicit configuration, search paths, define and detailed MAP | Matching output/module, known runtime value, compiler diagnostics and full log; no fallback to a neighbouring source/toolchain. |
+| Invalid project/configuration, rsvars failure or foreign BDS result | Submit build | Refusal/error before running another installation. Child environment isolation, parent environment unchanged. |
+| Owned running compiler/child, cancelled wait or expired deadline | Cancel/timeout | Owned process tree reaped; failure/timeout log retained; no replay. Already exited child is not killed again. |
+| Authenticated loopback peer; malformed or out-of-sequence response | One RPC mutation | Connection invalidated and one send only; explicit unknown outcome. Reconnect is a caller decision. |
+| Corrupt/stale discovery, wrong installation or wrong reported PID | Connect | No selected session; tokens omitted from public discovery output. |
+| Native bridge request queued while main thread is not pumped | Deadline expires | `-32002`, cancelled before execution, handler count stays zero even after pumping. |
+| Native handler starts and takes longer than request deadline | Read response, then submit a normal request | `-32001`, outcome unknown, no replay; handler executes once and connection recovers. |
+| New connection, wrong token or rejected re-authentication | Request mutation | `401`, no handler call; successful authentication on another connection does not carry over. |
+| Native malformed envelope, JSON, absent params and empty input | Send valid request afterwards | Defined refusal/default-object/ignore behavior, correct ID/Unicode and exact handler count. |
+| No IDE debuggee, or a stopped target with invalid operation/thread/frame count/evaluation ID | Invoke native RPC guard | Explicit error, process state and existing breakpoints preserved, next valid stack/evaluation works. |
+| Windows API fails after partial handle acquisition | Query service/process evidence | Original Windows error; close exactly the acquired handles in reverse order. No SCM changes. |
+| Vendor preparation/postprocess fails | Prepare project / alter copied module | Exact backup retained; unchanged source/binary and nonzero failure status reported. |
+| Invalid/packed/oversized reports and incompatible PE/DbgHelp | Read/select/analyze | Refusal; existing artifacts preserved and no system DLL/PATH changes. |
+| Autopilot initialization/request/shutdown fails, or a queued result is cancelled | Run worker/scenario | Pending actions receive errors without replay; completed/cancelled futures are not overwritten. Stop dependent GUI steps and retain partial assertions/evidence. |
+| Framed LSP peer sends late/cancelled responses, errors, server requests, notifications, EOF or oversized frame | Concurrent requests / close | Correct UTF-8 byte framing, pending requests completed or failed, next request recovers where permitted, stubborn owned process reaped. A valid applyEdit is rejected without disk writes. |
+| Updated lookup peer advertises text synchronization | Open unsaved source | Synchronize a versioned buffer without disk writes; persisted index declarations remain approximate. Legacy no-sync peers refuse unsaved buffers. |
+| Hybrid native model available/unavailable | Search, navigate, inspect status and force reindex | Preserve the original use-site/UTF-16 position, native/index provenance and approximation; show unavailable-native reason; refresh only external project indexes, preserving the shared DB. |
+
+The tests inject failures only at dependency boundaries (WinAPI, process launch, MCP client or transport peer). They do not replace the compiler dispatch/serialization/cleanup algorithms being tested. Existing real compiler, native LSP/lookup and Autopilot integrations complement these controlled failures. Test output and discovered XML counts are checked, not just runner exit status.
+
+The full default suite is validated on the selected licensed Windows Delphi installation with the installed lookup, Autopilot and EurekaLog utilities. Missing companion integrations are not silently skipped to obtain 100%; install the documented prerequisites or report a limited run explicitly.
+
+## Changes exercised by the clean run
+
+The updated lookup fork now advertises and implements `textDocumentSync`, so the old unconditional no-unsaved-buffer test failed. After inspecting the current local README and source, the tests/docs were updated to the new contract rather than suppressing that capability. Both versioned standalone synchronization and real hybrid native navigation of an unsaved declaration are checked; source files and the shared DB remain unchanged. Fakes speak the current `delphi/navigation` provenance protocol. Legacy no-sync rejection is covered separately.
+
+The first native timeout-after-start test submitted its recovery request while the previous timed-out handler was still running. Its second request correctly timed out before dispatch too. The test now checks the unknown-outcome response and exact one handler call, waits for the completed dispatch, then checks a new authenticated connection. This changes the test preparation, not the transport's timeout contract.
+
+Native testing intermittently encountered a Windows loopback socket abort (10053) on the first connection. The cause is not established; no automatic retry or failure suppression was added. The final clean runner passed, and subsequent isolated stability runs passed **three complete runs per architecture** (`native-stability-<platform>-0..2.txt`). Connection-phase diagnostics, an independent Cyrillic code-point assertion and idle-after-read-deadline coverage were added to the fixture without a production transport change. Failure logs remain local; `coverage-default-final.txt` records the passing clean gate. A passing coverage percentage does not imply that OS/network errors cannot recur.
+
+The CLI also had an unreachable third transport path after argparse had restricted the input to exactly `stdio` or `http`. Replacing the redundant `elif` with `else` preserves both valid behaviors; tests check each transport and startup exit status. No test invents an invalid argparse result solely to visit that dead path.
+
+## Running
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_tests.py
+# For actual IDE and vendor GUI acceptance, first launch the disposable IDE:
+.\.venv\Scripts\python.exe scripts\start_test_ide.py
+# Use its actual PID/discovery path:
+.\.venv\Scripts\python.exe scripts\run_tests.py --ide-pid <PID> --bridge-dir '<path>' --eurekalog --gui
+```
+
+SCM acceptance is separate and elevated: prepare/run `scripts/test_scm.py` as described in [INSTALL_RU.md](INSTALL_RU.md). `--scm-results <file>` validates a previously completed report; it does **not** rerun SCM or claim fresh elevation. Keep its provenance/date distinct from the current Python/native/IDE run.
+
+Reports are in ignored `tests/artifacts`: `pytest.xml`, `native-Win32.xml`, `native-Win64.xml`, `coverage.json`, `live-debug.json`, `gui-debug-results.json`, `eurekalog-results.json`, `test-run.json`, and full logs. See [VALIDATION.md](VALIDATION.md) for the measured acceptance result and remaining external/platform limits.

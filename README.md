@@ -12,7 +12,7 @@ Python 3.10+, Git and a licensed Delphi installation are required. **First ask w
 .\scripts\install.ps1 -DelphiPath 'D:\Embarcadero RAD Studio\23.0' -DelphiVersion '23.0'
 ```
 
-Without `-DelphiPath`, the installer lists registered versions and asks for a root or list number. It validates the selected version from IDE metadata, reuses installed companion tools or builds pinned public sources in LocalAppData, creates `.venv`, builds the package and Win64 pause helper, installs the skill and registers Codex when its CLI is available. `-Offline` disables dependency downloads; `-NoRegisterCodex` skips client registration. The native package supports BDS 23.0; another selected IDE requires `-CompilerOnly` or a separately validated package.
+Without `-DelphiPath`, the installer lists registered versions and asks for a root or list number. It validates the selected version from IDE metadata, reuses installed companions or builds public sources in LocalAppData, creates `.venv`, builds the package and Win64 pause helper, installs the skill and registers Codex when its CLI is available. Lookup uses the [alexeydott fork](https://github.com/alexeydott/delphi-lookup): its published main is resolved to an immutable recorded SHA before downloading; other companions have fixed revisions. `-Offline` disables downloads; `-NoRegisterCodex` skips client registration. The native package supports BDS 23.0; another IDE requires `-CompilerOnly` or a separately validated package.
 
 The selected root and discovered component paths are saved in `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json`, the installed skill's `references/INSTALLATION.json`, and a generated per-installation `mcp_config.json`. Installed agent references are adapted to those paths. Use that generated configuration for other MCP clients. An explicit path/environment overrides the saved selection. No other workstation's paths need to be copied.
 
@@ -50,7 +50,7 @@ Their source, binaries and licenses are **not bundled**. Autopilot adapter start
 | Execution | `debug_status`, `debug_continue`, `debug_pause`, `debug_stop`, `debug_step_into/over/out`, `debug_wait_for_stop` |
 | Inspection | breakpoints with condition/pass count, threads, stack trace, Pascal evaluate/deferred result, buffered events |
 | EurekaLog | info, prepare, postprocess, module info, report reader, threads snapshot, service status, DbgHelp validation |
-| LSP | connect/index, definition/declaration, hover/completion, document/workspace symbols, indexed references, diagnostics |
+| LSP | native/lookup/hybrid sessions, definition/declaration/type definition, hover/completion, document/workspace symbols, references with provenance, scoped identifier search, background index status/reindex, diagnostics |
 | GUI | `gui_backend_info`, `gui_call`, `gui_run_scenario` with exact assertions and stop-on-error |
 
 Use actual `tools/list` schemas for parameter details. Build methods return success, exit code, diagnostics and a full log. GUI scenarios preserve partial evidence and never automatically replay mutations. HTTP is optional, loopback-only Streamable HTTP; stdio is the default.
@@ -65,6 +65,8 @@ Install test dependencies once:
 ```
 
 This runs Python tests and compiles/runs native **DUnitX transport tests for Win32 and Win64**, checking discovered test counts and NUnit XML. It follows the supplied `D:\tools\delphi-targeted-tests` methodology. Artifacts stay in ignored `tests\artifacts` / `.mcp-build` directories.
+
+Every run erases old coverage data and enforces **100% Python statement/branch coverage** across the complete server package. Controlled error/timeout tests complement real compiler and IDE scenarios; the percentage does not measure Pascal coverage. See [docs/TESTING.md](docs/TESTING.md) for failure contracts, test design and the regression caught by the clean run.
 
 For full local acceptance with a disposable test-root IDE and real EurekaLog/Autopilot:
 
