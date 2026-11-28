@@ -1,0 +1,8 @@
+[run]
+branch = True
+source = delphi_mcp_server
+parallel = True
+data_file = tests/artifacts/.coverage
+
+[report]
+show_missing = True
