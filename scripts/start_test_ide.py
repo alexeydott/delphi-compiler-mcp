@@ -116,9 +116,19 @@ async def main(args):
                     name, value, _ = winreg.EnumValue(key, index)
                 except OSError:
                     break
-                if not str(name if sub == "Known Packages" else value).startswith(
-                    "$(BDS)"
-                ):
+                registered = str(name if sub == "Known Packages" else value)
+                expanded = registered.replace("$(BDS)", str(s.toolchain.root))
+                selected_package = (
+                    Path(expanded).resolve().is_relative_to(s.toolchain.root)
+                )
+                keep_user_package = (
+                    sub == "Known Packages"
+                    and args.with_user_packages
+                    and not Path(expanded)
+                    .stem.lower()
+                    .startswith(("delphimcp", "autopilot"))
+                )
+                if not selected_package and not keep_user_package:
                     names.append(name)
                 index += 1
             for name in names:
@@ -182,4 +192,9 @@ async def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--autopilot-source", type=Path)
+    parser.add_argument(
+        "--with-user-packages",
+        action="store_true",
+        help="Retain design-time packages registered in the selected IDE's copied profile",
+    )
     asyncio.run(main(parser.parse_args()))

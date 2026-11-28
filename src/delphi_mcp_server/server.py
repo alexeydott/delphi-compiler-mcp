@@ -97,8 +97,9 @@ class DelphiMCPServer:
             search_paths: list[str] | None = None,
             defines: list[str] | None = None,
             map_file: bool = False,
+            msbuild_properties: dict[str, str] | None = None,
         ) -> dict[str, Any]:
-            """Compile .dproj/.groupproj/.dpr/.dpk. Debug by default. Prefer .dproj; direct sources use isolated output and explicit RTL paths. Returns diagnostics and full log."""
+            """Compile .dproj/.groupproj/.dpr/.dpk. Debug by default. MSBuild projects accept project feature switches through msbuild_properties (for example WithAutopilot/WithEurekaLog) without editing the project or replacing its defines/search paths. Toolchain/config/compiler properties are reserved. Bare sources use isolated output and explicit RTL paths. Returns diagnostics and full log."""
             return await self._compile_project(
                 project,
                 platform=platform,
@@ -108,6 +109,7 @@ class DelphiMCPServer:
                 search_paths=search_paths,
                 defines=defines,
                 map_file=map_file,
+                msbuild_properties=msbuild_properties,
             )
 
         @self.mcp.tool()
@@ -116,10 +118,16 @@ class DelphiMCPServer:
             platform: str = "Win32",
             config: str = "Release",
             timeout: float = 300,
+            msbuild_properties: dict[str, str] | None = None,
         ) -> dict[str, Any]:
-            """Rebuild all units; Release by default. Pass config=Debug for debugger symbols."""
+            """Rebuild all units; Release by default. Pass config=Debug for debugger symbols. msbuild_properties supplies project feature switches without editing files; selected toolchain/config/compiler settings remain reserved."""
             return await self._compile_project(
-                project, platform=platform, config=config, rebuild=True, timeout=timeout
+                project,
+                platform=platform,
+                config=config,
+                rebuild=True,
+                timeout=timeout,
+                msbuild_properties=msbuild_properties,
             )
 
         self.debugger.register_tools(self.mcp)
@@ -150,6 +158,7 @@ class DelphiMCPServer:
         defines: list[str] | None = None,
         debug_build: bool | None = None,
         map_file: bool = False,
+        msbuild_properties: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         if debug_build is not None:
             config = "Debug" if debug_build else "Release"
@@ -171,6 +180,19 @@ class DelphiMCPServer:
             ".dpk",
         ):
             raise ValueError(f"Project file not found or unsupported: {path}")
+        properties = msbuild_properties or {}
+        if properties and path.suffix.lower() not in (".dproj", ".groupproj"):
+            raise ValueError("MSBuild properties require a .dproj or .groupproj")
+        for key, value in properties.items():
+            if (
+                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+                or key.casefold().startswith(("bds", "dcc", "msbuild", "framework"))
+                or key.casefold() in ("platform", "config", "configuration")
+                or any(c in value for c in "\0\r\n")
+            ):
+                raise ValueError(
+                    "Invalid/reserved MSBuild property; use explicit platform/config/defines/search_paths and the selected toolchain"
+                )
         async with self._build_lock:
             env = await asyncio.to_thread(self.toolchain.environment)
             if path.suffix.lower() in (".dproj", ".groupproj"):
@@ -193,6 +215,7 @@ class DelphiMCPServer:
                         "/p:DCC_DebugInformation=2",
                         "/p:DCC_DebugInfoInExe=true",
                         "/p:DCC_LocalDebugSymbols=true",
+                        "/p:DCC_RemoteDebug=true",
                         "/p:DCC_Optimize=false",
                         "/p:DCC_GenerateStackFrames=true",
                         "/p:DCC_DebugDCUs=true",
@@ -203,6 +226,10 @@ class DelphiMCPServer:
                     command += ["/p:DCC_MapFile=3"]
                 if defines:
                     command += ["/p:DCC_Define=" + "%3B".join(defines)]
+                command += [
+                    "/p:" + key + "=" + value.replace("%", "%25").replace(";", "%3B")
+                    for key, value in properties.items()
+                ]
                 output_dir = None
             else:
                 output_dir = path.parent / ".mcp-build" / platform / config

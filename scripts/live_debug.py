@@ -88,6 +88,11 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                 await native_error("debug/" + method, {}, "No active debuggee")
             await native_error("debug/attach", {"process_id": 0}, "Invalid process ID")
             await native_error(
+                "debug/attach",
+                {"process_id": os.getpid()},
+                "Prepare the matching project",
+            )
+            await native_error(
                 "debug/launch",
                 {"project": str(source.parent / "Missing.dproj")},
                 "Project not found",

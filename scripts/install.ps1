@@ -72,7 +72,7 @@ if ($Offline) { $dependencyArgs += '--offline' }
 if ($SkipStdlibIndex) { $dependencyArgs += '--no-stdlib-index' }
 if ($IndexStdlib) { $dependencyArgs += '--index-stdlib' }
 foreach ($entry in @(@('sources-root', $SourcesRoot), @('lookup-home', $LookupHome), @('autopilot-exe', $AutopilotExe), @('eurekalog-path', $EurekaLogPath), @('refactoring-root', $RefactoringRoot), @('dpt-exe', $DptExe), @('java-home', $JavaHome), @('fitnesse-home', $FitNesseHome))) {
-    if ($entry[1]) { $dependencyArgs += @('--' + $entry[0], $entry[1]) }
+    if ($entry[1]) { $dependencyArgs += @("--$($entry[0])", [string]$entry[1]) }
 }
 & $pythonExe @dependencyArgs
 if ($LASTEXITCODE -ne 0) { throw 'Companion discovery failed; inspect its explicit path arguments' }

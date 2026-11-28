@@ -51,7 +51,7 @@ end.
     project = source.with_suffix(".dproj")
     text = (
         (repo / "tests/fixtures/DebugTarget.dproj")
-        .read_text()
+        .read_text(encoding="utf-8-sig")
         .replace("DebugTarget", "GuiPause")
     )
     text = text.replace(

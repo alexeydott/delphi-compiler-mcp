@@ -146,6 +146,9 @@ async def test_valid_debugger_tools_preserve_arguments_and_event_cursor(tmp_path
     bridge.call.side_effect = [{"state": "running"}, {"state": "fault"}]
     result = await call("debug_wait_for_stop", timeout=1, poll_interval=0.05)
     assert result == {"matched": True, "state": "fault"}
+    bridge.call.side_effect = [{"state": "starting"}, {"state": "attach_failed"}]
+    result = await call("debug_wait_for_stop", timeout=1, poll_interval=0.05)
+    assert result == {"matched": True, "state": "attach_failed"}
     bridge.call.side_effect = None
     bridge.call.return_value = {"state": "running"}
     result = await call("debug_wait_for_stop", timeout=0.05, poll_interval=0.05)

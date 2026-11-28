@@ -9,8 +9,8 @@ implementation
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils,
   System.Win.Registry,
-  System.JSON, System.TypInfo, System.Generics.Collections,
-    ToolsAPI, CommonOptionStrs, Mcp.JsonRpc;
+  System.JSON, System.TypInfo, System.Variants, System.Generics.Collections,
+    ToolsAPI, CommonOptionStrs, DCCStrs, Mcp.JsonRpc;
 
 type
   TDebuggerBridge = class;
@@ -74,6 +74,7 @@ type
     function Handle(const Method: string; P: TJSONObject): TJSONValue;
     function Status: TJSONObject;
     function ProcessRequired(Stopped: Boolean): IOTAProcess;
+    function ConfigureSourcePaths(const Project: IOTAProject): TJSONObject;
     function ThreadRequired(Id: LongWord): IOTAThread;
     function JsonThread(const Thread: IOTAThread): TJSONObject;
     function JsonBreakpoint(const BP: IOTABreakpoint): TJSONObject;
@@ -346,6 +347,96 @@ begin
   while FEvents.Count > 1000 do FEvents.Delete(0);
 end;
 
+function TDebuggerBridge.ConfigureSourcePaths(const Project: IOTAProject): TJSONObject;
+var Paths, Parts, Unresolved: TStringList; Base, Item: string;
+  I: Integer; WasModified: Boolean; Directories, Unknown: TJSONArray;
+  function ExpandMacros(const Text: string): string;
+  var Start, Finish, Attempt, Replacements: Integer; Key, Value, Previous: string;
+  begin
+    Result := Text;
+    for Attempt := 1 to 8 do
+    begin
+      Previous := Result;
+      Start := Pos('$(', Result);
+      Replacements := 0;
+      while Start > 0 do
+      begin
+        Inc(Replacements);
+        if Replacements > 64 then Break;
+        Finish := Start + 2;
+        while (Finish <= Length(Result)) and (Result[Finish] <> ')') do Inc(Finish);
+        if Finish > Length(Result) then Break;
+        Key := Copy(Result, Start + 2, Finish - Start - 2);
+        if SameText(Key, 'BDS') then Value := FRoot
+        else if SameText(Key, 'BDSBIN') then Value := TPath.Combine(FRoot, 'bin')
+        else if SameText(Key, 'BDSLIB') then Value := TPath.Combine(FRoot, 'lib')
+        else if SameText(Key, 'Platform') then Value := Project.CurrentPlatform
+        else if SameText(Key, 'Config') or SameText(Key, 'Configuration') then Value := Project.CurrentConfiguration
+        else if SameText(Key, 'PROJECTDIR') or SameText(Key, 'MSBuildProjectDirectory') then Value := Base
+        else if SameText(Key, 'MSBuildThisFileDirectory') then Value := IncludeTrailingPathDelimiter(Base)
+        else
+        begin
+          Value := GetEnvironmentVariable(Key);
+          if Value = '' then
+            try Value := VarToStr(Project.ProjectOptions.Values[Key]); except Value := ''; end;
+        end;
+        if Value = '' then Break;
+        Delete(Result, Start, Finish - Start + 1);
+        Insert(Value, Result, Start);
+        Start := Pos('$(', Result);
+      end;
+      if Result = Previous then Break;
+    end;
+  end;
+  procedure AddPath(const Value: string);
+  var Directory: string;
+  begin
+    Directory := Trim(ExpandMacros(Value));
+    if Directory = '' then Exit;
+    if Pos('$(', Directory) > 0 then
+    begin
+      if Unresolved.IndexOf(Directory) < 0 then Unresolved.Add(Directory);
+      Exit;
+    end;
+    if not TPath.IsPathRooted(Directory) then Directory := TPath.Combine(Base, Directory);
+    Directory := ExcludeTrailingPathDelimiter(ExpandFileName(Directory));
+    if TDirectory.Exists(Directory) and (Paths.IndexOf(Directory) < 0) then Paths.Add(Directory);
+  end;
+  procedure AddList(const Value: string);
+  var Part: string;
+  begin
+    Parts.DelimitedText := ExpandMacros(Value);
+    for Part in Parts do AddPath(Part);
+  end;
+begin
+  Base := ExtractFileDir(Project.FileName);
+  Paths := TStringList.Create; Parts := TStringList.Create; Unresolved := TStringList.Create;
+  try
+    Paths.CaseSensitive := False; Paths.Delimiter := ';'; Paths.StrictDelimiter := True;
+    Parts.Delimiter := ';'; Parts.StrictDelimiter := True;
+    AddList(VarToStr(Project.ProjectOptions.Values[sDebugger_DebugSourcePath]));
+    AddPath(Base);
+    for I := 0 to Project.GetModuleCount - 1 do
+      AddPath(ExtractFileDir(Project.GetModule(I).FileName));
+    AddList(VarToStr(Project.ProjectOptions.Values[sUnitSearchPath]));
+    for Item in TArray<string>.Create('source\rtl\sys', 'source\rtl\common',
+      'source\rtl\win', 'source\vcl', 'source\fmx', 'source\ToolsAPI') do
+      AddPath(TPath.Combine(FRoot, Item));
+    WasModified := Project.ProjectOptions.ModifiedState;
+    try
+      Project.ProjectOptions.Values[sDebugger_DebugSourcePath] := Paths.DelimitedText;
+    finally
+      Project.ProjectOptions.ModifiedState := WasModified;
+    end;
+    Directories := TJSONArray.Create; Unknown := TJSONArray.Create;
+    Result := TJSONObject.Create.AddPair('directories', Directories).AddPair('unresolved', Unknown);
+    for Item in Paths do Directories.Add(Item);
+    for Item in Unresolved do Unknown.Add(Item);
+  finally
+    Unresolved.Free; Parts.Free; Paths.Free;
+  end;
+end;
+
 function TDebuggerBridge.JsonThread(const Thread: IOTAThread): TJSONObject;
 begin
   Result := TJSONObject.Create;
@@ -381,6 +472,7 @@ begin
   begin
     Result.RemovePair('state').Free;
     if GetTickCount64 - FLaunchTick < 15000 then Result.AddPair('state', 'starting')
+    else if FAttached then Result.AddPair('state', 'attach_failed')
     else Result.AddPair('state', 'launch_failed');
   end;
   Result.AddPair('event_sequence', TJSONNumber.Create(FEventId));
@@ -680,7 +772,9 @@ begin
       if Method = 'debug/prepareProject' then
         Exit(TJSONObject.Create.AddPair('project', Project.FileName)
           .AddPair('target', Project.ProjectOptions.TargetName)
-          .AddPair('platform', Project.CurrentPlatform).AddPair('config', Project.CurrentConfiguration));
+          .AddPair('platform', Project.CurrentPlatform).AddPair('config', Project.CurrentConfiguration)
+          .AddPair('debug_source_paths', ConfigureSourcePaths(Project)));
+      ConfigureSourcePaths(Project).Free;
       Project.ProjectOptions.Values[sDebugger_RunParams] := P.GetValue<string>('arguments', '');
       if not TFile.Exists(Project.ProjectOptions.TargetName) then
         raise Exception.Create('Build the project first using compile/build; target not found: ' + Project.ProjectOptions.TargetName);
@@ -703,9 +797,20 @@ begin
     begin
       I := P.GetValue<Integer>('process_id', 0);
       if I <= 0 then raise Exception.Create('Invalid process ID');
+      if GetActiveProject = nil then
+        raise Exception.Create('Prepare the matching project before attaching; this IDE has no active debugger project');
+      ConfigureSourcePaths(GetActiveProject).Free;
       FAttached := True;
       FDetachOnReset := P.GetValue<Boolean>('detach_on_reset', True);
-      FServices.AttachProcess(I, True, FDetachOnReset);
+      FLaunchRequested := True;
+      FLaunchTick := GetTickCount64;
+      try
+        FServices.AttachProcess(I, True, FDetachOnReset);
+      except
+        FLaunchRequested := False;
+        FAttached := False;
+        raise;
+      end;
     end;
     Exit(TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True)));
   end;

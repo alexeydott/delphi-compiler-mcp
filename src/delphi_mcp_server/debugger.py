@@ -211,7 +211,7 @@ class DebuggerBridge:
         async def debug_prepare_project(
             project: str, platform: str = "Win32", config: str = "Debug"
         ) -> dict[str, Any]:
-            """Open/select an explicit project before setting breakpoints (opening a project can reload IDE breakpoints). Refuses to replace another active project. Returns actual target path."""
+            """Open/select an explicit project before setting breakpoints. Configures debugger source paths from the active project/modules/search paths and selected IDE sources; returns debug_source_paths directories and unresolved macros, plus the actual target. Changes are in memory. Opening can reload IDE breakpoints; refuses to replace another active project."""
             path = Path(project).resolve()
             if (
                 not path.is_file()
@@ -251,7 +251,7 @@ class DebuggerBridge:
         async def debug_attach(
             process_id: int, detach_on_reset: bool = True
         ) -> dict[str, Any]:
-            """Attach to an explicitly selected process. By default reset detaches instead of killing it."""
+            """Attach to an explicitly selected process after debug_prepare_project for the matching project/platform. By default reset detaches instead of killing it. Accepted is asynchronous: inspect the observed state; attach_failed means the IDE did not create a debug session."""
             if process_id <= 0:
                 raise ValueError("process_id must be positive")
             return await self.call(
@@ -466,6 +466,7 @@ class DebuggerBridge:
                     "no_process",
                     "terminated",
                     "launch_failed",
+                    "attach_failed",
                 ):
                     return {"matched": True, **status}
                 if time.monotonic() >= deadline:
