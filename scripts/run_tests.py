@@ -99,6 +99,29 @@ async def main(args):
             )
         if result.returncode:
             raise SystemExit(result.returncode)
+    if args.gui:
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "--parallel-mode",
+                "scripts/test_gui_debug.py",
+            ],
+            check=True,
+        )
+    if args.scm_results:
+        scm = json.loads(Path(args.scm_results).read_text(encoding="utf-8"))
+        assert scm["success"] and scm["services_removed"], scm
+        assert len(scm["scenarios"]) == 4, scm
+        results.append(
+            {
+                "suite": "scm",
+                "report": str(Path(args.scm_results).resolve()),
+                "passed": len(scm["scenarios"]),
+            }
+        )
     subprocess.run([sys.executable, "-m", "coverage", "combine"], check=True)
     subprocess.run(
         [
@@ -122,4 +145,8 @@ if __name__ == "__main__":
     parser.add_argument("--ide-pid", type=int)
     parser.add_argument("--bridge-dir")
     parser.add_argument("--eurekalog", action="store_true")
+    parser.add_argument("--gui", action="store_true")
+    parser.add_argument(
+        "--scm-results", help="Previously completed elevated SCM acceptance JSON"
+    )
     asyncio.run(main(parser.parse_args()))

@@ -9,15 +9,21 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from delphi_mcp_server import __version__
+from delphi_mcp_server.toolchain import Toolchain
+
 
 async def main(args):
+    args.delphi_path = str(
+        Toolchain(Path(args.delphi_path) if args.delphi_path else None).root
+    )
     command = StdioServerParameters(
         command=sys.executable,
         args=["-m", "delphi_mcp_server.main", "--delphi-path", args.delphi_path],
     )
     async with stdio_client(command) as streams, ClientSession(*streams) as client:
         initialized = await client.initialize()
-        assert initialized.serverInfo.version == "2.0.0", initialized
+        assert initialized.serverInfo.version == __version__, initialized
         tools = await client.list_tools()
 
         async def call(name, **arguments):
@@ -50,7 +56,7 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--delphi-path", default=r"D:\Embarcadero RAD Studio\23.0")
+    parser.add_argument("--delphi-path", default=None)
     parser.add_argument("--bridge-dir")
     parser.add_argument("--ide-pid", type=int)
     asyncio.run(main(parser.parse_args()))

@@ -10,7 +10,11 @@ import uuid
 from pathlib import Path
 
 from delphi_mcp_server.server import DelphiMCPServer
-from delphi_mcp_server.toolchain import decode_output, run_process
+from delphi_mcp_server.toolchain import (
+    decode_output,
+    installed_configuration,
+    run_process,
+)
 
 
 async def main(scenario=None):
@@ -75,7 +79,17 @@ async def main(scenario=None):
             paths = [str(server.eurekalog.root / f"Lib/{platform}/Release/Studio29")]
             defines = ["EUREKALOG", "EUREKALOG_VER7"]
             if kind == "gui":
-                paths += [r"D:\tools\delphi-autopilot\Source\Bridge"]
+                bridge_source = (
+                    installed_configuration()
+                    .get("components", {})
+                    .get("autopilot", {})
+                    .get("bridge_source")
+                )
+                if not bridge_source:
+                    raise ValueError(
+                        "Run the installer to record the Autopilot bridge source path"
+                    )
+                paths += [bridge_source]
                 defines += ["AUTOPILOT"]
             built = await server._compile_project(
                 str(project),

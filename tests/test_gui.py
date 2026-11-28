@@ -92,3 +92,27 @@ async def test_real_autopilot_backend_handshake_and_schema():
         assert result["success"] and "targets" in result["response"]
     finally:
         await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_ide_ui_does_not_query_debugger_during_its_own_shutdown():
+    debugger = SimpleNamespace(
+        ide_pid=123,
+        rpc=SimpleNamespace(writer=True),
+        call=AsyncMock(side_effect=AssertionError("IDE is shutting down")),
+    )
+    adapter = AutopilotAdapter(debugger)
+    adapter.start = AsyncMock()
+    adapter.tools = {"list_tree": {}}
+
+    # A synthetic worker answers the request; the guard must not ask the dying
+    # debugger for status when the GUI target is that IDE itself.
+    async def worker():
+        _, _, future = await adapter.queue.get()
+        future.set_result({"success": True, "response": {}})
+
+    task = asyncio.create_task(worker())
+    result = await adapter.call("list_tree", {"pid": 123})
+    await task
+    assert result["success"]
+    debugger.call.assert_not_awaited()

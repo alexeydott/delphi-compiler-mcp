@@ -11,6 +11,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from delphi_mcp_server.toolchain import Toolchain
+
 
 async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
     root = Path(__file__).resolve().parents[1]
@@ -25,7 +27,7 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
         "-m",
         "delphi_mcp_server.main",
         "--delphi-path",
-        r"D:\Embarcadero RAD Studio\23.0",
+        str(Toolchain().root),
     ]
     if bridge_dir:
         server_args += ["--bridge-dir", bridge_dir]
@@ -168,11 +170,18 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                 running = await call("debug_wait_for_stop", timeout=0.3)
                 assert not running["matched"] and running["state"] == "running", running
                 pause = await call("debug_pause")
-                if platform == "Win32":
-                    paused = await call("debug_wait_for_stop")
-                    assert paused["state"] == "stopped", paused
-                else:
-                    assert pause["supported"] is False and not pause["accepted"], pause
+                assert pause["accepted"], pause
+                paused = await call("debug_wait_for_stop")
+                assert paused["state"] == "stopped" and not paused["pause_pending"], (
+                    paused
+                )
+                await call("debug_continue")
+                await asyncio.sleep(0.1)
+                await call("debug_pause")
+                paused = await call("debug_wait_for_stop")
+                assert paused["state"] == "stopped" and not paused["pause_pending"], (
+                    paused
+                )
                 await call("debug_stop")
                 stopped = await call("debug_wait_for_stop")
                 assert stopped["state"] == "no_process", stopped
@@ -203,6 +212,75 @@ async def main(ide_pid, bridge_dir=None, platforms=("Win32", "Win64")):
                         target.terminate()
                     target.wait(timeout=10)
                 await call("debug_poll_events", max_items=500)
+            if "Win64" in platforms:
+                for mode in ("--busy", "--hang"):
+                    await call(
+                        "debug_launch",
+                        project=str(source.with_suffix(".dproj")),
+                        platform="Win64",
+                        args=[mode],
+                    )
+                    for _ in range(100):
+                        running = await call("debug_status")
+                        if running["state"] == "running":
+                            break
+                        await asyncio.sleep(0.1)
+                    assert running["state"] == "running", running
+                    baseline = running["address_breakpoint_count"]
+                    threads = await call("debug_threads")
+                    assert all(
+                        t["file"] == "" and t["line"] == 0
+                        for t in threads["threads"]
+                        if t["state"] != "tsStopped"
+                    ), threads
+                    for _ in range(3):
+                        await call("debug_pause")
+                        paused = await call("debug_wait_for_stop")
+                        assert (
+                            paused["state"] == "stopped" and not paused["pause_pending"]
+                        ), paused
+                        assert paused["address_breakpoint_count"] == baseline, paused
+                        await call("debug_continue")
+                        await asyncio.sleep(0.1)
+                    await call("debug_stop")
+                    await call("debug_wait_for_stop")
+                await call(
+                    "debug_launch",
+                    project=str(source.with_suffix(".dproj")),
+                    platform="Win64",
+                    args=["--hang"],
+                )
+                await asyncio.sleep(0.3)
+                running = await call("debug_status")
+                helper = Path(running["win64_pause_helper"])
+                assert helper.resolve().is_relative_to(
+                    root / "tests/artifacts/ide-package"
+                )
+                temporarily_missing = helper.with_suffix(".exe.missing-test")
+                helper.rename(temporarily_missing)
+                try:
+                    denied = await client.call_tool("debug_pause", {})
+                    assert denied.isError and "helper is missing" in str(
+                        denied.content
+                    ), denied
+                    unchanged = await call("debug_status")
+                    assert (
+                        unchanged["state"] == "running"
+                        and not unchanged["pause_pending"]
+                    ), unchanged
+                    assert (
+                        unchanged["address_breakpoint_count"]
+                        == running["address_breakpoint_count"]
+                    )
+                finally:
+                    temporarily_missing.rename(helper)
+                await call("debug_pause")
+                paused = await call("debug_wait_for_stop")
+                assert paused["state"] == "stopped" and not paused["pause_pending"], (
+                    paused
+                )
+                await call("debug_stop")
+                await call("debug_wait_for_stop")
             await call("debug_disconnect")
     output = root / "tests/artifacts/live-debug.json"
     output.parent.mkdir(parents=True, exist_ok=True)

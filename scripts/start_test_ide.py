@@ -1,16 +1,19 @@
 """Start a disposable test-root IDE with our bridge and an external Autopilot package."""
 
+import argparse
 import asyncio
 import hashlib
 import json
 import shutil
 import subprocess
+import time
 import uuid
 import winreg
 from pathlib import Path
 
+from delphi_mcp_server.debugger import BridgeError, DebuggerBridge
 from delphi_mcp_server.server import DelphiMCPServer
-from delphi_mcp_server.toolchain import run_process
+from delphi_mcp_server.toolchain import installed_configuration, run_process
 
 
 def copy_key(source, destination):
@@ -36,7 +39,17 @@ def copy_key(source, destination):
             index += 1
 
 
-async def main():
+async def main(args):
+    pilot_source = args.autopilot_source or installed_configuration().get(
+        "components", {}
+    ).get("autopilot", {}).get("source_root")
+    if not pilot_source:
+        raise ValueError(
+            "Run the installer or provide --autopilot-source <checkout-root>"
+        )
+    pilot_project = Path(pilot_source) / "Source/IdeBridge/Autopilot.IdeBridge.dproj"
+    if not pilot_project.is_file():
+        raise FileNotFoundError(pilot_project)
     repo = Path(__file__).resolve().parents[1]
     artifacts = repo / "tests/artifacts"
     artifacts.mkdir(parents=True, exist_ok=True)
@@ -54,18 +67,31 @@ async def main():
     )
     assert result["success"], result
     source = repo / "rad_plugin/out/23.0/Win32/Release/DelphiMcpDebugger.bpl"
+    helper = await s._compile_project(
+        str(repo / "helpers/DelphiMcpWin64Pause.dpr"),
+        platform="Win64",
+        config="Release",
+        rebuild=True,
+    )
+    assert helper["success"], helper
     package_dir = (
-        artifacts / "ide-package" / hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+        artifacts
+        / "ide-package"
+        / hashlib.sha256(
+            source.read_bytes()
+            + (Path(helper["output_dir"]) / "DelphiMcpWin64Pause.exe").read_bytes()
+        ).hexdigest()[:16]
     )
     package_dir.mkdir(parents=True, exist_ok=True)
     package = package_dir / source.name
     if not package.exists():
         shutil.copy2(source, package)
+    shutil.copy2(Path(helper["output_dir"]) / "DelphiMcpWin64Pause.exe", package_dir)
     autopilot = artifacts / "autopilot" / uuid.uuid4().hex[:12]
     autopilot.mkdir(parents=True, exist_ok=True)
     command = [
         str(s.toolchain.msbuild(env)),
-        r"D:\tools\delphi-autopilot\Source\IdeBridge\Autopilot.IdeBridge.dproj",
+        str(pilot_project),
         "/t:Build",
         "/p:Platform=Win32",
         "/p:Config=Debug",
@@ -76,9 +102,7 @@ async def main():
         "/v:minimal",
         "/nologo",
     ]
-    code, output = await run_process(
-        command, Path(r"D:\tools\delphi-autopilot\Source\IdeBridge"), env, 180
-    )
+    code, output = await run_process(command, pilot_project.parent, env, 180)
     assert code == 0, output
     test_name = "DelphiMcpTest" + uuid.uuid4().hex[:12]
     registry = rf"Software\Embarcadero\{test_name}\23.0"
@@ -130,6 +154,19 @@ async def main():
         env=env,
         startupinfo=startup,
     )
+    readiness = DebuggerBridge(s.toolchain.root, bridge_dir)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if p.poll() is not None:
+            raise RuntimeError("Disposable IDE exited during startup")
+        try:
+            await readiness.connect(p.pid)
+            await readiness.close()
+            break
+        except (BridgeError, OSError):
+            await asyncio.sleep(0.2)
+    else:
+        raise TimeoutError(f"Disposable IDE bridge did not become ready: PID {p.pid}")
     data = {
         "pid": p.pid,
         "bridge_dir": str(bridge_dir),
@@ -143,4 +180,6 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--autopilot-source", type=Path)
+    asyncio.run(main(parser.parse_args()))

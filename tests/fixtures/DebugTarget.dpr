@@ -11,7 +11,7 @@ begin
   Result := LocalValue; // BREAK_INSIDE
 end;
 
-var Value, WaitStep: Integer;
+var Value, WaitStep: Integer; Deadline: UInt64; WaitEvent: THandle;
 begin
   Value := 40;
   Value := AddValues(Value, 2); // BREAK_CALL
@@ -21,4 +21,16 @@ begin
   if ParamStr(1) = '--wait' then
     for WaitStep := 1 to 300 do
       Sleep(100);
+  if ParamStr(1) = '--busy' then
+  begin
+    Deadline := GetTickCount64 + 30000;
+    while GetTickCount64 < Deadline do Value := Value xor 1;
+  end;
+  if ParamStr(1) = '--hang' then
+  begin
+    WaitEvent := CreateEvent(nil, True, False, nil);
+    if WaitEvent = 0 then RaiseLastOSError;
+    try WaitForSingleObject(WaitEvent, 30000);
+    finally CloseHandle(WaitEvent); end;
+  end;
 end.
