@@ -1,9 +1,15 @@
 {
   "mcpServers": {
-    "delphi-compiler": {
-      "command": "delphi-compiler-mcp",
+    "delphi-compiler-mcp": {
+      "command": "D:\\tools\\delphi-compiler-mcp\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "delphi_mcp_server.main",
+        "--delphi-path",
+        "D:\\Embarcadero RAD Studio\\23.0"
+      ],
       "env": {
-        "DELPHI_PATH": "C:\\Program Files (x86)\\Embarcadero\\Studio\\23.0"
+        "DELPHI_PATH": "D:\\Embarcadero RAD Studio\\23.0"
       }
     }
   }

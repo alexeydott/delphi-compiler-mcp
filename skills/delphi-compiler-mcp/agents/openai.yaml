@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delphi Compiler MCP"
+  short_description: "Build, navigate and debug Delphi with RAD Studio"
+  default_prompt: "Use $delphi-compiler-mcp to build this Delphi project and investigate the runtime issue with the IDE debugger."
