@@ -4,7 +4,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
-  System.Generics.Collections, Vcl.ExtCtrls, IdContext, IdTCPServer, IdCustomTCPServer;
+  System.Generics.Collections, Vcl.ExtCtrls, IdContext, IdTCPServer, IdCustomTCPServer, IdGlobal;
 
 type
   TJsonHandler = reference to function(const Method: string; Params: TJSONObject): TJSONValue;
@@ -31,6 +31,7 @@ type
     FQueue: TList<TBridgeRequest>;
     FToken: string;
     FHandler: TJsonHandler;
+    FEncoding: IIdTextEncoding;
     FStopping: Boolean;
     FRequestTimeout: Cardinal;
     procedure Execute(AContext: TIdContext);
@@ -46,8 +47,6 @@ type
   end;
 
 implementation
-
-uses IdGlobal;
 
 constructor TBridgeRequest.Create;
 begin
@@ -67,6 +66,9 @@ begin
   FToken := Token;
   FRequestTimeout := RequestTimeoutMs;
   FHandler := Handler;
+  // IndyTextEncoding_UTF8 lazily calls GetCPInfoEx from connecting threads.
+  // Use one immutable RTL adapter, prepared before the listener can accept.
+  FEncoding := IndyTextEncoding(TEncoding.UTF8);
   FLock := TObject.Create;
   FQueue := TList<TBridgeRequest>.Create;
   FTcp := TIdTCPServer.Create(nil);
@@ -127,7 +129,7 @@ end;
 
 procedure TJsonRpcServer.Connected(AContext: TIdContext);
 begin
-  AContext.Connection.IOHandler.DefStringEncoding := IndyTextEncoding_UTF8;
+  AContext.Connection.IOHandler.DefStringEncoding := FEncoding;
   AContext.Connection.IOHandler.MaxLineLength := 65536;
   AContext.Connection.IOHandler.ReadTimeout := 1000;
 end;

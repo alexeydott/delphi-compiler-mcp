@@ -89,7 +89,7 @@ begin
           Client.ReadTimeout := 2000;
           Phase := 'connect';
           Client.Connect;
-          Client.IOHandler.DefStringEncoding := IndyTextEncoding_UTF8;
+          Client.IOHandler.DefStringEncoding := IndyTextEncoding(TEncoding.UTF8);
           for J := 0 to High(Messages) do
           begin
             Phase := 'write request ' + IntToStr(J);
@@ -98,8 +98,16 @@ begin
             if Messages[J] <> '' then Responses[J] := Client.IOHandler.ReadLn;
             if (J = 0) and (DelayAfterFirstMs > 0) then Sleep(DelayAfterFirstMs);
           end;
-        finally
+        except
+          on E: Exception do Failure := Phase + ': ' + E.ClassName + ': ' + E.Message;
+        end;
+        try
+          Phase := 'disconnect';
           Client.Free;
+        except
+          on E: Exception do
+            if Failure = '' then Failure := Phase + ': ' + E.ClassName + ': ' + E.Message
+            else Failure := Failure + '; cleanup: ' + E.ClassName + ': ' + E.Message;
         end;
       except
         on E: Exception do Failure := Phase + ': ' + E.ClassName + ': ' + E.Message;

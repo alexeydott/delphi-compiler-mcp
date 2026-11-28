@@ -36,7 +36,7 @@ The updated lookup fork now advertises and implements `textDocumentSync`, so the
 
 The first native timeout-after-start test submitted its recovery request while the previous timed-out handler was still running. Its second request correctly timed out before dispatch too. The test now checks the unknown-outcome response and exact one handler call, waits for the completed dispatch, then checks a new authenticated connection. This changes the test preparation, not the transport's timeout contract.
 
-Native testing intermittently encountered a Windows loopback socket abort (10053) on the first connection. The cause is not established; no automatic retry or failure suppression was added. The final clean runner passed, and subsequent isolated stability runs passed **three complete runs per architecture** (`native-stability-<platform>-0..2.txt`). Connection-phase diagnostics, an independent Cyrillic code-point assertion and idle-after-read-deadline coverage were added to the fixture without a production transport change. Failure logs remain local; `coverage-default-final.txt` records the passing clean gate. A passing coverage percentage does not imply that OS/network errors cannot recur.
+The first-connection 10053 was traced to an earlier `EIdException: Invalid codepage (65001)` while the installed Indy lazily created its UTF-8 codec. Client cleanup could obscure the primary exception with a socket abort. Baseline instrumentation reproduced 3/300 Win32 and 4/300 Win64 failures. A separate concurrent `GetCPInfoEx(65001)` probe also observed a false return with last-error zero; this does not establish a Windows or antivirus root cause. The bridge now prepares one RTL-backed immutable Indy adapter before listening, avoiding that lazy codec factory in accepting threads; the native client uses the same supported adapter and preserves primary failures during cleanup. No vendor source, socket timeout or automatic retry was changed. The identical instrumented cold-start experiment then passed 300/300 per architecture. See [NATIVE_TRANSPORT.md](NATIVE_TRANSPORT.md) for the source path and reproducible committed runner.
 
 The CLI also had an unreachable third transport path after argparse had restricted the input to exactly `stdio` or `http`. Replacing the redundant `elif` with `else` preserves both valid behaviors; tests check each transport and startup exit status. No test invents an invalid argparse result solely to visit that dead path.
 
@@ -44,6 +44,9 @@ The CLI also had an unreachable third transport path after argparse had restrict
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\run_tests.py
+# Fresh-process stability, no in-place retry (a failure stays a failure):
+.\.venv\Scripts\python.exe scripts\test_native_stability.py --runs 100 --cold-start
+.\.venv\Scripts\python.exe scripts\test_native_stability.py --runs 20 --rebuild-each
 # For actual IDE and vendor GUI acceptance, first launch the disposable IDE:
 .\.venv\Scripts\python.exe scripts\start_test_ide.py
 # Use its actual PID/discovery path:
