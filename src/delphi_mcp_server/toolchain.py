@@ -36,6 +36,35 @@ def installed_delphi() -> Path | None:
     return Path(data["delphi_root"]) if data else None
 
 
+def registered_ide_roots() -> list[Path]:
+    """Include custom installation directories on other drives in PATH isolation."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    roots = set()
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(
+                    hive, r"Software\Embarcadero\BDS", 0, winreg.KEY_READ | view
+                ) as key:
+                    for index in range(winreg.QueryInfoKey(key)[0]):
+                        try:
+                            with winreg.OpenKey(
+                                key, winreg.EnumKey(key, index)
+                            ) as version:
+                                value, _ = winreg.QueryValueEx(version, "RootDir")
+                            root = Path(os.path.expandvars(value))
+                            if root.is_absolute():
+                                roots.add(root.resolve())
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return list(roots)
+
+
 def decode_output(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16")
@@ -105,6 +134,7 @@ class Toolchain:
             if self.root.parent.is_dir()
             else []
         )
+        siblings.extend(str(p).casefold() for p in registered_ide_roots())
         env["PATH"] = os.pathsep.join(
             p
             for p in env.get("PATH", "").split(os.pathsep)

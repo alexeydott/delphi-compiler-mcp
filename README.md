@@ -1,32 +1,36 @@
 # Delphi Compiler MCP
 
-Local MCP server for **Delphi builds, real IDE debugging, EurekaLog diagnostics, LSP navigation and Autopilot GUI scenarios**. Default toolchain: `D:\Embarcadero RAD Studio\23.0` (Delphi 12). Both Win32 and Win64 targets are supported (Win64 asynchronous pause is explicitly unavailable; source breakpoints and steps work); the ToolsAPI package runs in the 32-bit BDS 23.0 IDE.
+Local MCP server for **Delphi builds, real IDE debugging, optional EurekaLog diagnostics, LSP navigation and Autopilot GUI scenarios**. Both Win32 and Win64 targets support launch, breakpoints, stepping, inspection and verified pause/resume. The ToolsAPI package runs in the 32-bit BDS 23.0 IDE.
 
 Start with **[AGENTS.md](AGENTS.md)** for client-independent workflows and the GUI, DLL, console and service scenarios. **[docs/VALIDATION.md](docs/VALIDATION.md)** records what was actually tested and the remaining limits.
 
-## Install on this Windows workstation
+## Install on Windows
 
-Python 3.10+ and a licensed Delphi installation are required. From this checkout:
+Python 3.10+, Git and a licensed Delphi installation are required. **First ask which Delphi version and IDE root the user wants.** Reuse an explicit choice already made; the example path below belongs to this development workstation and is not a universal default. Detailed setup, dependency sources and usage: **[docs/INSTALL_RU.md](docs/INSTALL_RU.md)**.
 
 ```powershell
-.\scripts\install.ps1 -RegisterCodex -DelphiPath 'D:\Embarcadero RAD Studio\23.0'
+.\scripts\install.ps1 -DelphiPath 'D:\Embarcadero RAD Studio\23.0' -DelphiVersion '23.0'
 ```
 
-This creates an isolated `.venv`, installs the Python package, builds the IDE package, copies it to a hash-specific directory under `%LOCALAPPDATA%\delphi-compiler-mcp\23.0\Win32`, registers **only** `HKCU\Software\Embarcadero\BDS\23.0\Known Packages`, installs the Codex skill and registers the MCP command. Start/restart that IDE to load the package. An existing IDE keeps its loaded package until restart. Another Codex chat/app reload may be needed to discover newly registered tools.
+Without `-DelphiPath`, the installer lists registered versions and asks for a root or list number. It validates the selected version from IDE metadata, reuses installed companion tools or builds pinned public sources in LocalAppData, creates `.venv`, builds the package and Win64 pause helper, installs the skill and registers Codex when its CLI is available. `-Offline` disables dependency downloads; `-NoRegisterCodex` skips client registration. The native package supports BDS 23.0; another selected IDE requires `-CompilerOnly` or a separately validated package.
+
+The selected root and discovered component paths are saved in `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json`, the installed skill's `references/INSTALLATION.json`, and a generated per-installation `mcp_config.json`. Installed agent references are adapted to those paths. Use that generated configuration for other MCP clients. An explicit path/environment overrides the saved selection. No other workstation's paths need to be copied.
+
+The package/helper are installed together in an immutable hash-specific directory under LocalAppData. Registration changes only the selected, supported IDE's Known Packages. Start/restart that IDE to load the package; a running IDE retains its old package. A fresh client session may be needed to discover newly registered tools.
 
 No global Python/PATH/compiler changes are made. Other IDE versions are not registered. `toolchain_info` verifies the selected absolute compiler paths and child-only `rsvars.bat` environment; an invalid selected installation fails instead of using PATH.
 
-For another MCP client use the example in [mcp_config.json](mcp_config.json), adjusting absolute paths. To uninstall registrations, close relevant IDEs, run `.venv\Scripts\python.exe scripts\uninstall_plugin.py` and `codex mcp remove delphi-compiler-mcp`. Files, reports, unrelated packages and IDE settings are retained.
+To uninstall registrations, close relevant IDEs, run `.venv\Scripts\python.exe scripts\uninstall_plugin.py --delphi-path '<selected-root>'` and `codex mcp remove delphi-compiler-mcp`. Files, reports, unrelated packages and IDE settings are retained.
 
 ## Configurable discovery and external tools
 
 ```powershell
-.\scripts\install.ps1 -BridgeDirectory 'D:\MCP\Delphi\bridges' -RegisterCodex
+.\scripts\install.ps1 -DelphiPath '<selected-root>' -BridgeDirectory 'D:\MCP\Delphi\bridges'
 ```
 
 The publisher's priority is `DELPHI_MCP_BRIDGE_DIR`, shared registry setting `HKCU\Software\DelphiCompilerMCP\23.0\BridgeDirectory`, default `%LOCALAPPDATA%\delphi-compiler-mcp\bridges`. Python additionally accepts `--bridge-dir` with highest priority. Use the same directory on both sides. `debug_discovery_info` inspects it; `debug_set_bridge_directory` changes this MCP instance's lookup without moving files. Per-PID files contain secrets and are excluded from publication.
 
-Optional integrations use separate existing installations:
+Optional integrations use separate installations; saved component paths precede the legacy development-machine fallbacks below. Acquisition, build pins and licensing are documented in [the installation guide](docs/INSTALL_RU.md).
 
 | Integration | CLI option / environment | Default |
 |---|---|---|
@@ -68,11 +72,18 @@ For full local acceptance with a disposable test-root IDE and real EurekaLog/Aut
 .\.venv\Scripts\python.exe scripts\start_test_ide.py
 # Use the PID and bridge_dir printed by that command:
 .\.venv\Scripts\python.exe scripts\run_tests.py --ide-pid 12345 --bridge-dir 'D:\...\custom-discovery' --eurekalog
+# Add --gui for a separate VCL pause/resume acceptance IDE.
+# SCM: prepare, then run the manifest in an elevated terminal:
+.\.venv\Scripts\python.exe scripts\test_scm.py --prepare
+.\.venv\Scripts\python.exe scripts\test_scm.py --run '<printed-manifest.json>'
+# Include the successful elevated report with --scm-results '<scm-results.json>'.
 ```
 
 The launcher uses a unique IDE registry root and copies the test package before loading it; it does not install Autopilot into the normal IDE profile. Close that test IDE through Autopilot/File Exit after testing, choosing **No** only for the disposable fixture's save prompt. Evidence: Python JUnit XML, native NUnit XML, coverage JSON, live-debug JSON and EurekaLog scenario JSON. Raw reports contain machine information and must not be committed.
 
-Service-worker/report behavior is tested in a console harness. Real SCM installation/start under a service account needs an elevated disposable environment and remains explicitly distinguished from that harness. See [AGENTS.md](AGENTS.md) for the complete service procedure and other limitations.
+Real SCM acceptance covers temporary LocalService services in Session 0: normal start/stop and controlled failure/report for both architectures. Creating these services needs an elevated terminal/UAC. The worker validates and deletes only its owned fixtures. This is distinct from the faster console worker harness. See [AGENTS.md](AGENTS.md) for service context and cleanup rules.
+
+For stock Delphi exceptions, leaks and memory corruption investigation without EurekaLog, use **[docs/DEBUG_WITHOUT_EUREKALOG_RU.md](docs/DEBUG_WITHOUT_EUREKALOG_RU.md)**. It includes agent inputs, GUI/console/DLL/service variants, native manager checks and optional FastMM tools.
 
 ## Background
 

@@ -36,6 +36,36 @@ def test_parent_environment_is_unchanged(monkeypatch):
     assert dict(os.environ) == before
 
 
+@pytest.mark.parametrize("foreign_root", [r"C:\Custom IDE", r"E:\Pascal Legacy"])
+def test_custom_registered_installation_is_removed_from_child_path(
+    monkeypatch, foreign_root
+):
+    from delphi_mcp_server import toolchain
+
+    foreign = Path(foreign_root)
+    similar_but_unrelated = str(foreign) + "-utilities\\bin"
+    monkeypatch.setattr(toolchain, "registered_ide_roots", lambda: [foreign])
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(
+            [
+                str(foreign / "bin"),
+                '"' + str(foreign) + '"',
+                similar_but_unrelated,
+                os.environ["PATH"],
+            ]
+        ),
+    )
+    before = dict(os.environ)
+    env = Toolchain(DEFAULT_DELPHI).environment()
+    paths = [p.strip('"').casefold() for p in env["PATH"].split(os.pathsep)]
+    assert str(foreign).casefold() not in paths
+    assert str(foreign / "bin").casefold() not in paths
+    assert similar_but_unrelated.casefold() in paths
+    assert Path(env["BDS"]) == DEFAULT_DELPHI
+    assert dict(os.environ) == before
+
+
 def test_discovery_refuses_ambiguity(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "one.dproj").touch()
