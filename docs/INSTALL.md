@@ -71,6 +71,24 @@ Installation prints concrete paths. They are also recorded in:
 
 Installed instructions receive this machine's actual paths. Git templates and the example `mcp_config.json` are not rewritten per user. IDE selection precedence is explicit argument, `DELPHI_PATH`, saved installation, then the legacy compatibility default. Agents must not depend on that last fallback on a new machine.
 
+The skill deployment stage is `scripts/install_skill.py`, called by the PowerShell installer. It validates the complete generated references before writing, includes LICENSE for README's local link, then retires the six former generated guides named with `_RU`. Source `*.ru.md` originals are not installed; unrelated existing files are preserved. Relative file links and Markdown heading anchors are checked inside the installed package. An invalid new reference fails the installation instead of leaving a stale alias to hide the error.
+
+To verify the installed skill without rebuilding or changing files:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\install_skill.py --verify-only
+```
+
+To refresh only agent instructions using the existing selected installation and generated client configuration:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\install_skill.py `
+  --profile "$env:LOCALAPPDATA\delphi-compiler-mcp\active-installation.json" `
+  --client-config "$env:USERPROFILE\.codex\skills\delphi-compiler-mcp\references\mcp_config.json"
+```
+
+`--destination <absolute-skill-directory>` selects another skill location for either operation. These commands do not rebuild IDE packages, modify compiler registration or refresh symbol databases.
+
 1. Read `INSTALLATION.json`, `AGENTS.md` and `tools/list` schemas.
 2. Check `toolchain_info`: root, `ide_version`, compilers and validated-package availability.
 3. Restart only the selected IDE to load the package. Start a fresh MCP client session if necessary.

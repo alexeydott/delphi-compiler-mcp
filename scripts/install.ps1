@@ -136,41 +136,9 @@ $dependencies | Add-Member -NotePropertyName agent_workflow -NotePropertyValue @
     lookup_library_update_script = (Join-Path $PSScriptRoot 'update_lookup_library.py')
 } -Force
 [System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-$skillSource = Join-Path $repoRoot 'skills\delphi-compiler-mcp'
 $skillDestination = Join-Path $env:USERPROFILE '.codex\skills\delphi-compiler-mcp'
-New-Item -ItemType Directory -Path $skillDestination -Force | Out-Null
-Copy-Item -Path (Join-Path $skillSource '*') -Destination $skillDestination -Recurse -Force
-$skillReferences = Join-Path $skillDestination 'references'
-New-Item -ItemType Directory -Path $skillReferences -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot 'AGENTS.md') -Destination (Join-Path $skillReferences 'AGENTS.md') -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $skillReferences 'README.md') -Force
-Copy-Item -LiteralPath $clientConfigFile -Destination (Join-Path $skillReferences 'mcp_config.json') -Force
-$documentationRoot = Join-Path $repoRoot 'docs'
-$installedDocumentation = @()
-foreach ($document in (Get-ChildItem -LiteralPath $documentationRoot -File -Recurse)) {
-    if ($document.Name -like '*.ru.md') { continue }
-    $relativeDocument = $document.FullName.Substring($documentationRoot.Length).TrimStart('\', '/')
-    $installedDocument = Join-Path (Join-Path $skillReferences 'docs') $relativeDocument
-    New-Item -ItemType Directory -Path (Split-Path $installedDocument -Parent) -Force | Out-Null
-    Copy-Item -LiteralPath $document.FullName -Destination $installedDocument -Force
-    if ($document.Extension -eq '.md') { $installedDocumentation += $installedDocument }
-}
-Copy-Item -LiteralPath $dependencyFile -Destination (Join-Path $skillReferences 'INSTALLATION.json') -Force
-$pathMappings = [ordered]@{}
-if ($dependencies.components.lookup.status -eq 'ready') { $pathMappings['D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'] = $dependencies.components.lookup.home }
-if ($dependencies.components.autopilot.status -eq 'ready') { $pathMappings['D:\tools\delphi-autopilot'] = $dependencies.components.autopilot.source_root }
-if ($dependencies.components.eurekalog.root) { $pathMappings['D:\tools\EurekaLog7'] = $dependencies.components.eurekalog.root }
-if ($dependencies.components.refactoring_light.root) { $pathMappings['D:\tools\DelphiRefactoringLight'] = $dependencies.components.refactoring_light.root }
-if ($dependencies.components.dpt.source_root) { $pathMappings['D:\tools\WDDelphiTools'] = $dependencies.components.dpt.source_root }
-if ($dependencies.components.dpt.fitnesse_home) { $pathMappings['D:\tools\SlimForDelphi'] = Split-Path $dependencies.components.dpt.fitnesse_home -Parent }
-$pathMappings['D:\Embarcadero RAD Studio\23.0'] = $DelphiPath
-$pathMappings['D:\tools\delphi-compiler-mcp'] = $repoRoot
-$referenceFiles = @((Join-Path $skillReferences 'AGENTS.md'), (Join-Path $skillReferences 'README.md')) + $installedDocumentation
-foreach ($referenceFile in $referenceFiles) {
-    $referenceText = [System.IO.File]::ReadAllText($referenceFile)
-    foreach ($oldPath in $pathMappings.Keys) { $referenceText = $referenceText.Replace($oldPath, [string]$pathMappings[$oldPath]) }
-    [System.IO.File]::WriteAllText($referenceFile, $referenceText, [Text.UTF8Encoding]::new($false))
-}
+& $pythonExe (Join-Path $PSScriptRoot 'install_skill.py') --repo-root $repoRoot --destination $skillDestination --profile $dependencyFile --client-config $clientConfigFile
+if ($LASTEXITCODE -ne 0) { throw 'Agent skill installation/link validation failed; inspect the reported reference.' }
 if (-not $NoRegisterCodex -and (Get-Command codex -ErrorAction SilentlyContinue)) {
     & codex mcp add delphi-compiler-mcp --env "DELPHI_PATH=$DelphiPath" -- $pythonExe @serverArguments
     if ($LASTEXITCODE -ne 0) { throw 'Codex MCP registration failed' }
