@@ -82,6 +82,16 @@ Their source, binaries and licenses are **not bundled**. Autopilot adapter start
 
 Use actual `tools/list` schemas for parameter details. Build methods return success, exit code, diagnostics and a full log. GUI scenarios preserve partial evidence and never automatically replay mutations. HTTP is optional, loopback-only Streamable HTTP; stdio is the default.
 
+## Verify a fresh installed session
+
+After installation, run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\test_installed_session.py
+```
+
+This opens two fresh stdio MCP sessions using the exact generated entry and the installed skill's copy, from a different working directory. It verifies 74 schemas and actual installed package paths, then exercises build/compile, matching RSM, source breakpoints, known global/local values, stepping and repeated pause/resume on Win32/Win64. Sleep loops, busy loops and blocked kernel waits run in disposable fixtures under an owned IDE profile. Win32 uses a verified Windows break-in rather than relying on the IDE's unstable native pause across backend switches. The report is `tests/artifacts/fresh-installed-session-results.json`; user projects and IDEs are left alone. Ordinary F9/Autopilot acceptance is available through `scripts/test_agent_f9.py`.
+
 ## Tests
 
 Install test dependencies once:

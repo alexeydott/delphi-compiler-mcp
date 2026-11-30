@@ -7,7 +7,7 @@ procedure Register;
 implementation
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils,
+  Winapi.Windows, Winapi.TlHelp32, System.SysUtils, System.Classes, System.IOUtils,
   System.Win.Registry,
   System.JSON, System.TypInfo, System.Variants, System.Generics.Collections,
     ToolsAPI, CommonOptionStrs, DCCStrs, Mcp.JsonRpc;
@@ -84,6 +84,7 @@ type
     function PauseHelperPath: string;
     function RunPauseHelper(const Arguments: string): TJSONObject;
     function PauseWin64(const Proc: IOTAProcess): TJSONObject;
+    function PauseWin32(const Proc: IOTAProcess): TJSONObject;
   public
     constructor Create;
     destructor Destroy; override;
@@ -298,6 +299,81 @@ end;
 function TDebuggerBridge.PauseHelperPath: string;
 begin
   Result := TPath.Combine(ExtractFileDir(GetModuleName(FindHInstance(@Register))), 'DelphiMcpWin64Pause.exe');
+end;
+
+function TDebuggerBridge.PauseWin32(const Proc: IOTAProcess): TJSONObject;
+var H, Snapshot: THandle; Pid, Code: DWORD; Debugged, TargetWow64, IdeWow64: BOOL;
+  Local: HMODULE; LocalPath: array[0..32767] of Char;
+  RVA: NativeUInt; Addr, Base: TOTAAddress; Entry: TModuleEntry32;
+  Found: Boolean; I: Integer;
+begin
+  if FPauseBreakpoint <> nil then raise Exception.Create('A pause is already pending; await its stop');
+  Pid := Proc.OSProcessId;
+  if (Pid = 0) or (Pid = GetCurrentProcessId) then raise Exception.Create('Invalid Win32 debuggee identity');
+  // Keep the process handle open through inspection and break-in. Do not reopen
+  // by PID after inspection: a restarted/exited process must never be targeted.
+  H := OpenProcess(PROCESS_QUERY_INFORMATION or PROCESS_VM_READ or PROCESS_CREATE_THREAD or
+    PROCESS_VM_OPERATION or PROCESS_VM_WRITE, False, Pid);
+  if H = 0 then RaiseLastOSError;
+  try
+    if not IsWow64Process(H, TargetWow64) or not IsWow64Process(GetCurrentProcess, IdeWow64) then RaiseLastOSError;
+    if TargetWow64 <> IdeWow64 then raise Exception.Create('Win32 pause requires the IDE and target to have matching bitness');
+    if not CheckRemoteDebuggerPresent(H, Debugged) then RaiseLastOSError;
+    if not Debugged then raise Exception.Create('Refusing break-in: process is not debugged');
+    Local := GetModuleHandle('ntdll.dll');
+    RVA := NativeUInt(GetProcAddress(Local, 'DbgUiRemoteBreakin'));
+    if (Local = 0) or (RVA = 0) then raise Exception.Create('Windows break-in export unavailable');
+    RVA := RVA - NativeUInt(Local);
+    if GetModuleFileName(Local, LocalPath, Length(LocalPath)) = 0 then RaiseLastOSError;
+    Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, Pid);
+    if Snapshot = INVALID_HANDLE_VALUE then RaiseLastOSError;
+    try
+      FillChar(Entry, SizeOf(Entry), 0);
+      Entry.dwSize := SizeOf(Entry);
+      Found := Module32First(Snapshot, Entry);
+      Base := 0;
+      while Found do
+      begin
+        if SameText(Entry.szModule, 'ntdll.dll') then
+        begin
+          if not SameFileName(Entry.szExePath, LocalPath) or (RVA >= Entry.modBaseSize) then
+            raise Exception.Create('Target Windows module does not match the Win32 IDE');
+          Base := NativeUInt(Entry.modBaseAddr);
+          Break;
+        end;
+        Found := Module32Next(Snapshot, Entry);
+      end;
+    finally
+      CloseHandle(Snapshot);
+    end;
+    if Base = 0 then raise Exception.Create('Target Windows module not found');
+    // Resolve the x86 image from the OS snapshot of this held process handle's
+    // PID. The Win32 IDE module catalogue need not expose system DLL bases.
+    Addr := Base + RVA;
+    for I := 0 to FServices.AddressBkptCount - 1 do
+      if FServices.AddressBkpts[I].Address = Addr then
+        raise Exception.Create('An existing breakpoint occupies the Windows break-in entry; preserving it');
+    if not GetExitCodeProcess(H, Code) then RaiseLastOSError;
+    if (Code <> STILL_ACTIVE) or (FServices.CurrentProcess = nil) or
+      (FServices.CurrentProcess.OSProcessId <> Pid) or (Proc.ProcessState <> psRunning) then
+      raise Exception.Create('Debuggee state changed before pause');
+    if not CheckRemoteDebuggerPresent(H, Debugged) then RaiseLastOSError;
+    if not Debugged then raise Exception.Create('Debugger detached before pause');
+    FPauseBreakpoint := FServices.NewAddressBreakpoint(Addr, 1, atExecute, Proc);
+    if FPauseBreakpoint = nil then raise Exception.Create('IDE refused the temporary pause breakpoint');
+    try
+      // IOTAProcess.Pause can be ignored after switching debugger backends.
+      // The owned entry breakpoint also handles IDE non-user-break filtering.
+      if not DebugBreakProcess(H) then RaiseLastOSError;
+    except
+      ClearPauseBreakpoint;
+      raise;
+    end;
+    Event('debug/pauseRequested', TJSONObject.Create.AddPair('process_id', TJSONNumber.Create(Pid)));
+    Result := TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True)).AddPair('method', 'win32_break_in');
+  finally
+    CloseHandle(H);
+  end;
 end;
 
 function TDebuggerBridge.PauseWin64(const Proc: IOTAProcess): TJSONObject;
@@ -891,7 +967,8 @@ begin
     Proc := ProcessRequired(False);
     if Proc.ProcessState <> psRunning then raise Exception.Create('Debuggee must be running');
     if Proc.GetProcessType in [optWin64, optWin64x] then Exit(PauseWin64(Proc));
-    Proc.Pause;
+    if Proc.GetProcessType = optWin32 then Exit(PauseWin32(Proc));
+    raise Exception.Create('Pause is supported for Windows x86/x64 debuggees only');
   end
   else if (Method = 'debug/stop') or (Method = 'debug/detach') then
   begin

@@ -264,7 +264,7 @@ class DebuggerBridge:
             (
                 "debug_pause",
                 "pause",
-                "Pause Win32 through ToolsAPI or Win64 through its installed native break-in helper and a temporary IDE breakpoint. Confirm with debug_wait_for_stop; a Windows break-in can stop on a synthetic thread without a Pascal source line.",
+                "Request a verified Windows break-in with an owned temporary IDE breakpoint. Win32 uses the matching x86 Windows module; Win64 uses the installed native helper. Confirm with debug_wait_for_stop; the stop can be on a synthetic thread without a Pascal source line.",
             ),
             (
                 "debug_stop",
