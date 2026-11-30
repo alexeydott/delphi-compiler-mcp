@@ -89,6 +89,41 @@ To refresh only agent instructions using the existing selected installation and 
 
 `--destination <absolute-skill-directory>` selects another skill location for either operation. These commands do not rebuild IDE packages, modify compiler registration or refresh symbol databases.
 
+### Dedicated Delphi lookup skill
+
+The installer also deploys `delphi-lookup` to
+`%USERPROFILE%/.agents/skills/delphi-lookup`, the documented user skill location.
+It is available for local Codex/ChatGPT Desktop workflows on that Windows host.
+The existing build/debug skill stays under `CODEX_HOME/skills` (default
+`%USERPROFILE%/.codex/skills`). Do not install duplicate copies with the same name
+into both roots. Local discovery does not install a skill in a separate hosted
+ChatGPT web account or grant cloud access to local Delphi files.
+
+To refresh the lookup skill and optionally update only the global Delphi-search
+instructions (other global rules are preserved and a backup is retained):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\install_skill.py --skill delphi-lookup `
+  --profile '<absolute-existing-installation-profile.json>' `
+  --client-config '<absolute-generated-mcp_config.json>' `
+  --update-global-agents '<absolute-Codex-home>\AGENTS.md'
+.\.venv\Scripts\python.exe scripts\install_skill.py --skill delphi-lookup --verify-only
+```
+
+Omit `--update-global-agents` to preserve global instructions; ordinary full
+installation never edits them. Run the installed lookup skill's
+`scripts/lookup_paths.py` for a read-only check of its adjacent profile. It uses
+recorded absolute paths and does not consult the shell's redirected
+`LOCALAPPDATA`. See [LOOKUP_SEARCH.md](LOOKUP_SEARCH.md) for lookup/MCP/CLI
+workflows and missing DB recovery.
+
+New skills are discovered automatically; if absent, refresh/restart the client.
+Select `$delphi-lookup` in Codex or `@delphi-lookup` in ChatGPT Desktop where
+available. See [OpenAI's skill guide](https://learn.chatgpt.com/docs/build-skills)
+for product discovery locations. Hosted ChatGPT has a separate skill upload
+surface and requires an authorized local tool connection for Windows source
+access; see [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt).
+
 1. Read `INSTALLATION.json`, `AGENTS.md` and `tools/list` schemas.
 2. Check `toolchain_info`: root, `ide_version`, compilers and validated-package availability.
 3. Restart only the selected IDE to load the package. Start a fresh MCP client session if necessary.

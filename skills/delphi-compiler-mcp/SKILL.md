@@ -5,6 +5,14 @@ description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate 
 
 # Delphi compiler and diagnostics
 
+For Delphi code search, use the dedicated `delphi-lookup` skill or read
+[references/docs/LOOKUP_SEARCH.md](references/docs/LOOKUP_SEARCH.md). It explains
+MCP versus CLI search, project/library scopes and missing-DB recovery. A Windows
+sandbox shell can have a different `LOCALAPPDATA` from the MCP host: use literal
+paths from status/results or the adjacent installation profile, never a copied
+`mcp-<hash>` under a reconstructed environment path. Initialize a missing
+standalone project DB and retry lookup; hybrid owns its own index creation.
+
 For a complete research/debug task, read [references/docs/AGENT_WORKFLOW.md](references/docs/AGENT_WORKFLOW.md). It connects isolated lookup indexing to native navigation, prepares persistent Debug/F9 instrumentation, starts the application bridge before startup dialogs when needed, and alternates verified GUI actions with breakpoint inspection. Read `agent_workflow` and `components.ide_autopilot` in the installation profile for actual helper/package paths. Preview/apply project settings through the recorded helper; inspect DPR startup separately. External MSBuild switches alone do not enable automation for a later ordinary F9.
 
 For source-file prompts, CPU view, incorrect fields after attach or missing designer classes, read [references/docs/DEBUG_TROUBLESHOOTING.md](references/docs/DEBUG_TROUBLESHOOTING.md). Use a fresh Debug rebuild with matching RSM, prepare the selected project/PID, inspect returned source paths and verify known values before trusting memory addresses.

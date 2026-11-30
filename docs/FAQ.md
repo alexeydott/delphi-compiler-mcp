@@ -1,5 +1,14 @@
 # Installation, LSP and testing FAQ
 
+**Why does lookup report a missing DB under a Windows sandbox path?** The shell
+and MCP host can have different `LOCALAPPDATA` values. Do not reconstruct a
+previous MCP database path from shell environment variables or copy its hash.
+Read the installed profile or use the owning MCP's exact returned path. Hybrid
+creates its own isolated project indexes; a standalone project index must be
+initialized explicitly before CLI search. Diagnose the path/readiness failure
+and retry lookup. Follow [LOOKUP_SEARCH.md](LOOKUP_SEARCH.md) for both MCP
+interfaces, CLI/library/project examples and appropriate use of `rg`.
+
 **How can an agent index code and control an ordinary Debug/F9 application by itself?** Follow [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md). Installation now includes the selected IDE's Autopilot package. Use the recorded helper to persist Debug-only defines/search paths, then review guarded early bridge startup in the application's DPR. A server EXE, an IDE bridge and an application bridge are three different requirements. External MSBuild switches do not configure later F9 runs. The guide covers isolated CLI/hybrid indexes, startup dialogs, exact PID control and alternating GUI actions with stopped-frame inspection.
 
 **How do I launch debugging and resolve CPU view or source/DCU mismatches?** Follow [DEBUG_TROUBLESHOOTING.md](DEBUG_TROUBLESHOOTING.md). It covers ordinary F9 launches, RSM after external builds, source paths, design packages, attach and independent value checks.

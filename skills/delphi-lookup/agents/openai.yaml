@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delphi Lookup"
+  short_description: "Search Delphi code and recover missing project indexes"
+  default_prompt: "Use $delphi-lookup to find the declarations and resolve this call in the selected project."

@@ -1,5 +1,9 @@
 # Lookup and DelphiAST updates
 
+For day-to-day identifier/API search, backend selection and missing-database
+recovery in a sandbox, read [LOOKUP_SEARCH.md](LOOKUP_SEARCH.md). Use literal
+profile/MCP paths; the shell and host MCP can have different `LOCALAPPDATA`.
+
 The managed build pins [delphi-lookup](https://github.com/alexeydott/delphi-lookup) at `5aeb6f3a018a908e950c00ca1f76ed9397f1f112` and verifies its [DelphiAST](https://github.com/alexeydott/DelphiAST) submodule at `b3147bafe6013f59832575d3049224507abe7371`. Update these together after checking their parser/index contracts. The installer never substitutes an unreviewed branch tip.
 
 ## What agents can use
@@ -18,9 +22,10 @@ Use `lsp_index_status.status.projects[]` to inspect `target`, `contextFingerprin
 For standalone context-bound indexing, use the installed `components.lookup.context_exporter`:
 
 ```powershell
-$profile = Get-Content "$env:LOCALAPPDATA\delphi-compiler-mcp\active-installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$profileFile = '<absolute-installed-skill>\references\INSTALLATION.json'
+$profile = Get-Content -LiteralPath $profileFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $workspace = 'C:\Work\ExampleApp'
-$state = Join-Path $env:LOCALAPPDATA 'delphi-lookup\ExampleApp-worktree-a-Win32'
+$state = '<absolute-writable-state-directory>\ExampleApp-worktree-a-Win32'
 $context = Join-Path $state 'index-context.json'
 & $profile.python_executable $profile.components.lookup.context_exporter `
   --workspace $workspace --delphi-root $profile.delphi_root `

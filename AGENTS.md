@@ -18,6 +18,18 @@ Start with the route needed by the task:
 
 ## Environment and evidence
 
+For all Pascal search/navigation, read [docs/LOOKUP_SEARCH.md](docs/LOOKUP_SEARCH.md)
+or the installed `delphi-lookup` skill. Search identifiers through the owning MCP
+after project/context readiness; resolve overloads at the original use site.
+`Database file ... not found` is a path/initialization error. Windows sandbox can
+redirect the shell's `LOCALAPPDATA`; never reconstruct an MCP DB path using it
+or copy another session's hash. Use the exact returned DB path or the installed
+skill's literal `references/INSTALLATION.json`. Hybrid creates its own indexes;
+a standalone CLI DB must be explicitly initialized outside Git before lookup.
+Pass the recorded shared `--database` separately for library APIs. Diagnose and
+retry lookup before falling back to text-only investigation; `rg` complements
+lookup for text, directives, filenames and verification in current source.
+
 - On a new machine, ask which **Delphi version and IDE root** the user wants. Reuse a selection already authorized in the conversation. Never infer a universal path from this workstation's `D:\Embarcadero RAD Studio\23.0` example or silently select the newest IDE. Run the installer with the chosen `-DelphiPath` and optional checked `-DelphiVersion`; see [docs/INSTALL.md](docs/INSTALL.md) for dependency sources and setup.
 - Read the installed skill's `references/INSTALLATION.json` or `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json` for actual IDE, interpreter, checkout and companion paths. Update MCP arguments/scripts from that profile. Explicit arguments/environment override it. The debugger package is built and ABI-checked for **BDS 23.0 / Win32 IDE**; it debugs Win32 and Win64 targets. Other IDE versions require their own package build and validation, or explicit `-CompilerOnly` installation.
 - Before Pascal edits, use `D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\delphi-lookup.exe`, verify signatures in the current source, supplement with `rg`, and compile the actual project. Use a separate project/worktree symbol DB outside Git.

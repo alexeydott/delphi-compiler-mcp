@@ -98,18 +98,26 @@ def mappings(repo, profile):
     return sorted(result.items(), key=lambda item: len(item[0]), reverse=True)
 
 
-def install(repo, destination, profile_file, client_config):
+def install(
+    repo, destination, profile_file, client_config, skill="delphi-compiler-mcp"
+):
+    if skill not in {"delphi-compiler-mcp", "delphi-lookup"}:
+        raise ValueError("Unknown skill")
     repo, destination = repo.resolve(), destination.resolve()
     profile_bytes = profile_file.read_bytes()
     profile = json.loads(profile_bytes.decode("utf-8-sig"))
     if not Path(profile["delphi_root"]).is_absolute():
         raise ValueError("Profile must select an absolute Delphi root")
     payload = {}
-    for source in (repo / "skills/delphi-compiler-mcp").rglob("*"):
-        if source.is_file():
-            payload[
-                source.relative_to(repo / "skills/delphi-compiler-mcp").as_posix()
-            ] = source.read_bytes()
+    for source in (repo / "skills" / skill).rglob("*"):
+        if (
+            source.is_file()
+            and "__pycache__" not in source.parts
+            and source.suffix != ".pyc"
+        ):
+            payload[source.relative_to(repo / "skills" / skill).as_posix()] = (
+                source.read_bytes()
+            )
     payload.update(
         {
             "references/INSTALLATION.json": profile_bytes,
@@ -167,6 +175,54 @@ def install(repo, destination, profile_file, client_config):
     return {"skill": str(destination), **report, "removed_legacy": removed}
 
 
+def update_global_agents(path, skill_destination):
+    """Replace only the existing Delphi lookup section; retain all other rules."""
+    path = path.resolve()
+    template = skill_destination / "references/GLOBAL_AGENTS.md"
+    section = (
+        template.read_text(encoding="utf-8")
+        .replace("{{LOOKUP_SKILL}}", str(skill_destination.resolve()))
+        .rstrip()
+        + "\n\n"
+    )
+    original = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    pattern = r"^## Delphi/Pascal: delphi-lookup\s*\n.*?(?=^#{1,2} |\Z)"
+    matches = list(re.finditer(pattern, original, flags=re.M | re.S))
+    if len(matches) > 1:
+        raise ValueError(
+            "Multiple lookup sections in global AGENTS; refusing an ambiguous replacement"
+        )
+    if matches:
+        match = matches[0]
+        updated = original[: match.start()] + section + original[match.end() :]
+    else:
+        updated = original.rstrip() + "\n\n" + section
+    if updated == original:
+        return {"global_agents": str(path), "changed": False}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if path.exists():
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix="AGENTS-before-lookup-", suffix=".bak", delete=False
+        ) as stream:
+            backup = Path(stream.name)
+            stream.write(path.read_bytes())
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=".agents-", delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write(updated.encode("utf-8"))
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {
+        "global_agents": str(path),
+        "changed": True,
+        "backup": str(backup) if backup else None,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -175,20 +231,49 @@ def main():
     parser.add_argument(
         "--destination",
         type=Path,
-        default=Path.home() / ".codex/skills/delphi-compiler-mcp",
+    )
+    parser.add_argument(
+        "--skill",
+        choices=("delphi-compiler-mcp", "delphi-lookup"),
+        default="delphi-compiler-mcp",
+    )
+    parser.add_argument(
+        "--update-global-agents",
+        type=Path,
+        help="Opt in: replace only the Delphi lookup section in this AGENTS.md",
     )
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--client-config", type=Path)
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
+    if args.update_global_agents and (
+        args.skill != "delphi-lookup" or args.verify_only
+    ):
+        parser.error("--update-global-agents requires installing --skill delphi-lookup")
+    if args.destination is None:
+        if args.skill == "delphi-lookup":
+            args.destination = Path.home() / ".agents/skills/delphi-lookup"
+        else:
+            args.destination = (
+                Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+                / "skills/delphi-compiler-mcp"
+            )
     if args.verify_only:
         result = verify_links(args.destination)
     else:
         if not args.profile or not args.client_config:
             parser.error("Installation requires --profile and --client-config")
         result = install(
-            args.repo_root, args.destination, args.profile, args.client_config
+            args.repo_root,
+            args.destination,
+            args.profile,
+            args.client_config,
+            args.skill,
         )
+        if args.update_global_agents:
+            result.update(
+                update_global_agents(args.update_global_agents, args.destination)
+            )
     print(json.dumps(result))
 
 

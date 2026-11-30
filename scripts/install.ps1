@@ -136,9 +136,13 @@ $dependencies | Add-Member -NotePropertyName agent_workflow -NotePropertyValue @
     lookup_library_update_script = (Join-Path $PSScriptRoot 'update_lookup_library.py')
 } -Force
 [System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-$skillDestination = Join-Path $env:USERPROFILE '.codex\skills\delphi-compiler-mcp'
+$codexSkillRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+$skillDestination = Join-Path $codexSkillRoot 'skills\delphi-compiler-mcp'
 & $pythonExe (Join-Path $PSScriptRoot 'install_skill.py') --repo-root $repoRoot --destination $skillDestination --profile $dependencyFile --client-config $clientConfigFile
 if ($LASTEXITCODE -ne 0) { throw 'Agent skill installation/link validation failed; inspect the reported reference.' }
+$lookupSkillDestination = Join-Path $env:USERPROFILE '.agents\skills\delphi-lookup'
+& $pythonExe (Join-Path $PSScriptRoot 'install_skill.py') --repo-root $repoRoot --skill delphi-lookup --destination $lookupSkillDestination --profile $dependencyFile --client-config $clientConfigFile
+if ($LASTEXITCODE -ne 0) { throw 'Lookup skill installation/link validation failed; inspect the reported reference.' }
 if (-not $NoRegisterCodex -and (Get-Command codex -ErrorAction SilentlyContinue)) {
     & codex mcp add delphi-compiler-mcp --env "DELPHI_PATH=$DelphiPath" -- $pythonExe @serverArguments
     if ($LASTEXITCODE -ne 0) { throw 'Codex MCP registration failed' }

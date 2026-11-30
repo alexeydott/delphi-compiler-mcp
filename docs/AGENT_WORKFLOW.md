@@ -14,28 +14,39 @@ Identify the reproduction, expected result, target platform/configuration, host 
 
 Use one indexing route per workspace. The shared library database is reference material; never replace it with a project index or run concurrent writers against it.
 
+Read [LOOKUP_SEARCH.md](LOOKUP_SEARCH.md) for search selection and missing-DB
+recovery. A sandbox shell and the MCP host can have different `LOCALAPPDATA`;
+use the installed skill's literal profile or the exact MCP-returned path.
+Do not reconstruct an MCP database path or abandon lookup after a setup error.
+
 | Need | Route |
 |---|---|
 | Compiler navigation plus indexed project/library candidates | `lsp_connect(backend="hybrid", workspace=<root>, settings_file=<selected-project.delphilsp.json>)`. Inspect `lsp_index_status`; wait for project readiness and inspect native availability/recovery. Hybrid maintains isolated background indexes outside Git. |
-| Indexed fallback without a native compiler model | `lsp_index_workspace(workspace=<root>)`, then `lsp_connect(backend="lookup", workspace=<root>)` and inspect status. The adapter uses its isolated workspace database. |
+| Indexed fallback without a native compiler model | `lsp_index_workspace(workspace=<root>)`, then `lsp_connect(backend="lookup", workspace=<root>, database=<exact-returned-db>)`. Check returned capabilities, diagnostics and indexed workspace symbols. `lsp_index_status` is hybrid-only. |
 | Explicit CLI/project database | Use a unique external database per project/worktree and `--database` on both indexer and lookup. CLI commands below do not write the shared library database. |
 
 PowerShell CLI example, using the installed profile and a deliberately selected workspace:
 
 ```powershell
-$profile = Get-Content "$env:LOCALAPPDATA\delphi-compiler-mcp\active-installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$profileFile = '<absolute-installed-skill>\references\INSTALLATION.json'
+$profile = Get-Content -LiteralPath $profileFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $lookupHome = $profile.components.lookup.home
 $workspace = 'C:\Work\ExampleApp'
-$database = Join-Path $env:LOCALAPPDATA 'delphi-lookup\ExampleApp-worktree-a\symbols.db'
+$database = '<absolute-writable-state-directory>\ExampleApp-worktree-a\symbols.db'
 New-Item -ItemType Directory -Path (Split-Path $database) -Force | Out-Null
 # Clear inherited indexing overrides only in the indexer's child environment:
 & $profile.python_executable -c "import os,subprocess,sys; env=dict(os.environ); env.pop('EMBEDDING_URL',None); env.pop('OLLAMA_URL',None); env.pop('DELPHI_LOOKUP_FILE_LIST',None); subprocess.run(sys.argv[1:],env=env,check=True)" "$lookupHome\delphi-indexer.exe" $workspace --no-config --database $database --category user
-& "$lookupHome\delphi-lookup.exe" 'TExampleController' --database $database -n 10
+if ($LASTEXITCODE -ne 0) { throw 'Indexing failed; inspect diagnostics before searching' }
+& "$lookupHome\delphi-lookup.exe" 'TExampleController' --no-config --database $database -n 10
 # Shared reference database: read only, independently of the project DB.
 & "$lookupHome\delphi-lookup.exe" 'TStringList' --database $profile.components.lookup.library_database --category stdlib -n 5
 ```
 
 Use narrow source roots or a vendor-supported explicit manifest for large trees; exclude backups, outputs and duplicate checkouts. Read the installed fork's README/AGENTS for its manifest/config options instead of inventing CLI flags. FTS5 needs no Ollama. If a database is locked, identify the existing writer and wait; do not delete WAL/database files or launch another writer. For maximum predictability, clear inherited `EMBEDDING_URL`/`OLLAMA_URL` only in the indexer's child environment if those variables select an unwanted embedding service.
+
+This no-context CLI example is approximate exploration. For project conditional
+branches and include resolution, export the actual selected compiler context and
+pass `--index-context` as in [LOOKUP_UPDATES.md](LOOKUP_UPDATES.md), or use hybrid.
 
 For APIs outside the workspace, query the shared `stdlib`/`third_party` categories first. If a needed library or Autopilot bridge is absent, index only its selected source directory into the **project's separate database** with `--category third_party`, using the same child-environment handling and one writer at a time. Do not index every installed library version or mix alternate checkouts. Parse failures can leave partial AST coverage; use current files and `rg` to investigate missing candidates rather than claiming the source is absent.
 

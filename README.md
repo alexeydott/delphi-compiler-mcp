@@ -8,6 +8,11 @@ For a complete agent investigation, use **[docs/AGENT_WORKFLOW.md](docs/AGENT_WO
 
 ## Install on Windows
 
+For code search and missing-index recovery, follow
+[docs/LOOKUP_SEARCH.md](docs/LOOKUP_SEARCH.md). Installation deploys a dedicated
+`delphi-lookup` skill as well as the build/debug skill. It explains MCP scopes,
+CLI project/library DBs and Windows sandbox path redirection.
+
 Python 3.10+, Git and a licensed Delphi installation are required. **First ask which Delphi version and IDE root the user wants.** Reuse an explicit choice already made; the example path below belongs to this development workstation and is not a universal default. Detailed setup, dependency sources and usage: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ```powershell
