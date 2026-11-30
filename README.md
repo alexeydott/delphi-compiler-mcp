@@ -114,7 +114,7 @@ The launcher uses a unique IDE registry root and copies the test package before 
 
 Real SCM acceptance covers temporary LocalService services in Session 0: normal start/stop and controlled failure/report for both architectures. Creating these services needs an elevated terminal/UAC. The worker validates and deletes only its owned fixtures. This is distinct from the faster console worker harness. See [AGENTS.md](AGENTS.md) for service context and cleanup rules.
 
-For stock Delphi exceptions, leaks and memory corruption investigation without EurekaLog, use **[docs/DEBUG_WITHOUT_EUREKALOG_RU.md](docs/DEBUG_WITHOUT_EUREKALOG_RU.md)**. It includes agent inputs, GUI/console/DLL/service variants, native manager checks and optional FastMM tools.
+For stock Delphi exceptions, leaks and memory corruption investigation without EurekaLog, use **[docs/DEBUG_WITHOUT_EUREKALOG.md](docs/DEBUG_WITHOUT_EUREKALOG.md)**. It includes agent inputs, GUI/console/DLL/service variants, native manager checks and optional FastMM tools.
 
 ## Background
 
@@ -123,7 +123,7 @@ For stock Delphi exceptions, leaks and memory corruption investigation without E
 MIT for this repository's original code; see [LICENSE](LICENSE). Delphi, EurekaLog and Autopilot remain separate dependencies under their own licenses.
 
 
-For repeated source prompts, stale DCUs, incorrect values after attach or missing form classes, follow the verified [debugging troubleshooting guide](docs/DEBUG_TROUBLESHOOTING_RU.md). Debug MSBuild builds produce RSM sidecars; `debug_prepare_project` returns the applied source directories and unresolved macros. Project feature switches can be passed through `compile`/`build` `msbuild_properties` without editing project files.
+For repeated source prompts, stale DCUs, incorrect values after attach or missing form classes, follow the verified [debugging troubleshooting guide](docs/DEBUG_TROUBLESHOOTING.md). Debug MSBuild builds produce RSM sidecars; `debug_prepare_project` returns the applied source directories and unresolved macros. Project feature switches can be passed through `compile`/`build` `msbuild_properties` without editing project files.
 
 The object/source-path regression runs through fresh stdio MCP clients on both targets. Set `$ownedIdePid` and `$bridgeDirectory` from the launcher output:
 

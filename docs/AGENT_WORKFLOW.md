@@ -129,7 +129,7 @@ Post the GUI action with `mode="message"` when it is expected to hit a breakpoin
 
 The stopped debuggee cannot serve GUI calls. Use stack/evaluate/threads while stopped, then continue and wait for observed running state before inspecting its UI. IDE Autopilot remains a separate target. Do not mistake a pending click response for a lost click and send it again after continuing.
 
-For write conditions, resolve live storage through the evaluator and use `debug_set_data_breakpoint`. Watch pointer slots versus pointees deliberately; confirm alignment, length, lifetime and actual validity. Hardware slots are shared with user watches, repeated-value writes also stop, and addresses expire. See [DATA_BREAKPOINTS_RU.md](DATA_BREAKPOINTS_RU.md).
+For write conditions, resolve live storage through the evaluator and use `debug_set_data_breakpoint`. Watch pointer slots versus pointees deliberately; confirm alignment, length, lifetime and actual validity. Hardware slots are shared with user watches, repeated-value writes also stop, and addresses expire. See [DATA_BREAKPOINTS.md](DATA_BREAKPOINTS.md).
 
 ## 6. Select the additional diagnostic channel
 
@@ -140,7 +140,7 @@ For write conditions, resolve live storage through the evaluator and use `debug_
 | Source opening or links | LSP location → `debug_open_unit`; `dpt_make_url` for escaped per-installation `dpt://` links. Do not replace another active project. |
 | Project style | `dpt_lint` with explicit project style and nonzero fresh assertions/XML. Findings and execution failures differ. |
 | RSM structure | `rsm_backend_info` → `rsm_analyze` with matching adjacent RSM, paging and recorded hashes. Static metadata/offsets are not verified runtime addresses. |
-| Native memory/exception investigation | Debugger exception stops, shutdown leak reports or controlled memory checkpoints; optional FastMM only when chosen. [Guide](DEBUG_WITHOUT_EUREKALOG_RU.md). |
+| Native memory/exception investigation | Debugger exception stops, shutdown leak reports or controlled memory checkpoints; optional FastMM only when chosen. [Guide](DEBUG_WITHOUT_EUREKALOG.md). |
 | EurekaLog GUI/console/DLL/service failures | Prepare/build/postprocess/module verification, reproduce, inspect a fresh matching report. Use a DLL's real host and a service's SCM PID/account. [AGENTS.md](../AGENTS.md) contains the four scenarios. |
 | Hangs or deadlocks | Two timestamped ThreadsSnapshot/wait-chain observations with matching-bitness tools. One snapshot alone does not prove deadlock. |
 

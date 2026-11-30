@@ -7,7 +7,7 @@ description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate 
 
 For a complete research/debug task, read [references/docs/AGENT_WORKFLOW.md](references/docs/AGENT_WORKFLOW.md). It connects isolated lookup indexing to native navigation, prepares persistent Debug/F9 instrumentation, starts the application bridge before startup dialogs when needed, and alternates verified GUI actions with breakpoint inspection. Read `agent_workflow` and `components.ide_autopilot` in the installation profile for actual helper/package paths. Preview/apply project settings through the recorded helper; inspect DPR startup separately. External MSBuild switches alone do not enable automation for a later ordinary F9.
 
-For source-file prompts, CPU view, incorrect fields after attach or missing designer classes, read [references/docs/DEBUG_TROUBLESHOOTING_RU.md](references/docs/DEBUG_TROUBLESHOOTING_RU.md). Use a fresh Debug rebuild with matching RSM, prepare the selected project/PID, inspect returned source paths and verify known values before trusting memory addresses.
+For source-file prompts, CPU view, incorrect fields after attach or missing designer classes, read [references/docs/DEBUG_TROUBLESHOOTING.md](references/docs/DEBUG_TROUBLESHOOTING.md). Use a fresh Debug rebuild with matching RSM, prepare the selected project/PID, inspect returned source paths and verify known values before trusting memory addresses.
 
 Read [references/AGENTS.md](references/AGENTS.md), the client-independent workflow copied by the installer. When using the source checkout before installation, read its root [AGENTS.md](../../AGENTS.md) instead. It contains the build/debug loop, configurable bridge discovery, Autopilot scenario rules, EurekaLog/WinSDK diagnostic selection, four application scenarios and test requirements.
 
@@ -15,7 +15,7 @@ On a new machine, ask the user which Delphi version and IDE root to use before i
 
 After installation, read [references/INSTALLATION.json](references/INSTALLATION.json) for the actual IDE, checkout, interpreter and companion paths. The active machine profile is `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json`; generated `mcp_config.json` belongs to that profile. Configure scripts and MCP arguments from these values. Discover the installed tools and schemas; do not assume another client's tool namespace. The native debugger package is validated for BDS 23.0 only; another selected version needs its own package validation or the explicit compiler-only installation.
 
-EurekaLog is optional. For native Delphi exceptions, leak checkpoints, shutdown leak reports, corruption investigations and optional FastMM diagnostics, read [references/docs/DEBUG_WITHOUT_EUREKALOG_RU.md](references/docs/DEBUG_WITHOUT_EUREKALOG_RU.md). It lists the inputs an agent needs, the GUI/console/DLL/service variants and the limits of stock memory diagnostics.
+EurekaLog is optional. For native Delphi exceptions, leak checkpoints, shutdown leak reports, corruption investigations and optional FastMM diagnostics, read [references/docs/DEBUG_WITHOUT_EUREKALOG.md](references/docs/DEBUG_WITHOUT_EUREKALOG.md). It lists the inputs an agent needs, the GUI/console/DLL/service variants and the limits of stock memory diagnostics.
 
 Use delphi-lookup before Pascal changes, confirm current signatures in source, and validate with real builds. Use Autopilot for Delphi GUI interactions; resume a target stopped at a debugger breakpoint first. Preserve unrelated IDE state/processes. State the actual tests and evidence; an MCP handshake is not a GUI/debugger acceptance test.
 
@@ -23,7 +23,7 @@ Use the current `alexeydott/delphi-lookup` fork. Prefer its hybrid route via `ls
 
 For a native LSP crash/hang, inspect `status.native.restart` before reconnecting: the published fork restores project settings and unsaved buffers within a total session budget. Tune `native_restart_attempts`, `native_timeout` and `native_health_interval` through `lsp_connect`; ensure the client's deadline exceeds the returned `request_timeout`. See the recovery section in the referenced AGENTS instructions. Do not apply LSP recovery rules to debugger or GUI mutations.
 
-For memory corruption/value changes, use the real IDE's memory-write breakpoints, including conditions and pointer-slot/pointee distinctions: [references/docs/DATA_BREAKPOINTS_RU.md](references/docs/DATA_BREAKPOINTS_RU.md). A write of the same value also stops; resolve each address again after process/allocation changes.
+For memory corruption/value changes, use the real IDE's memory-write breakpoints, including conditions and pointer-slot/pointee distinctions: [references/docs/DATA_BREAKPOINTS.md](references/docs/DATA_BREAKPOINTS.md). A write of the same value also stops; resolve each address again after process/allocation changes.
 
 For DPT `Lint`, `DProjPrintConfigs`, compiled DCU/PE dependency analysis, OpenUnit navigation and `dpt://` links, read [references/docs/DPT.md](references/docs/DPT.md). Use the recorded private Java/FitNesse paths and chosen project style; require fresh nonzero XML assertion counts. OpenUnit/URL opening goes through this authenticated PID-specific ToolsAPI bridge. URL handling does not grant permission to build/run arbitrary commands or replace another active project.
 

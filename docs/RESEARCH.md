@@ -40,7 +40,7 @@ BDS 23.0's ordinary Win64 pause did not stop the target reliably. The implemente
 
 Real LocalService SCM execution exposed a separate issue absent in the console harness: the OS-created service callback thread had no active EurekaLog state. A captured stack showed fallback RTL handling blocked in `TThread.Synchronize`. Explicit thread activation and `System.IsMultiThread` fixed it; both architectures then passed normal stop and controlled failure/report in Session 0. These tests require elevation and leave no temporary services.
 
-Dependency acquisition uses pinned public sources; see [INSTALL.md](INSTALL.md). Stock Delphi memory diagnostics and the optional upstream [FastMM4](https://github.com/pleriche/FastMM4)/[FastMM5](https://github.com/pleriche/FastMM5) routes are documented in [DEBUG_WITHOUT_EUREKALOG_RU.md](DEBUG_WITHOUT_EUREKALOG_RU.md). FastMM was researched, not installed or certified in this acceptance run.
+Dependency acquisition uses pinned public sources; see [INSTALL.md](INSTALL.md). Stock Delphi memory diagnostics and the optional upstream [FastMM4](https://github.com/pleriche/FastMM4)/[FastMM5](https://github.com/pleriche/FastMM5) routes are documented in [DEBUG_WITHOUT_EUREKALOG.md](DEBUG_WITHOUT_EUREKALOG.md). FastMM was researched, not installed or certified in this acceptance run.
 
 
 ## WDDelphiTools DPT and RsmDesk

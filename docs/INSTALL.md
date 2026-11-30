@@ -51,7 +51,7 @@ A full RTL index is not created by default. Project lookup/LSP works after `lsp_
 | DelphiRefactoringLight | [alexeydott fork](https://github.com/alexeydott/DelphiRefactoringLight), [jaenicke upstream](https://github.com/jaenicke/DelphiRefactoringLight). Read the selected checkout's README; this fork has `install_D12.cmd` / `install.cmd 23.0` for D12. Do not invoke an argument-free installer that defaults to another IDE. | Optional IDE expert for semantic candidate checks. This native LSP bridge does not require it. MCP installation discovers/acquires its source as a reference without changing expert registration or shortcuts. |
 | EurekaLog | [Official downloads](https://www.eurekalog.com/downloads_delphi); licensed versions through the owner's account. Select support for the intended Delphi. The installed BDS 23.0 integration is named `Packages/Studio29`. | Runtime/options/debug-data instrumentation, error reports and analysis utilities. Third-party licensed installers are not automatically executed. |
 | EurekaLog Tools Pack | Separate free Tools Pack on the same official page; supply its actual root containing `Bin`/`Bin64`. | ModuleInformer, ThreadsSnapshot and other utilities without compiler integration. `tools_only` does not enable `eurekalog_prepare/postprocess`. |
-| Optional FastMM | [FastMM5](https://github.com/pleriche/FastMM5), or [FastMM4](https://github.com/pleriche/FastMM4) for suitable older projects. It is an optional replacement manager, not MCP's stock mode. | Allocation/free stacks, guards and corruption checks. See [debugging without EurekaLog](DEBUG_WITHOUT_EUREKALOG_RU.md). |
+| Optional FastMM | [FastMM5](https://github.com/pleriche/FastMM5), or [FastMM4](https://github.com/pleriche/FastMM4) for suitable older projects. It is an optional replacement manager, not MCP's stock mode. | Allocation/free stacks, guards and corruption checks. See [debugging without EurekaLog](DEBUG_WITHOUT_EUREKALOG.md). |
 
 URLs and exact revisions are in `scripts/setup_dependencies.py`. The managed lookup build pins `5aeb6f3a018a908e950c00ca1f76ed9397f1f112` and verifies DelphiAST `b3147bafe6013f59832575d3049224507abe7371`. It records both revisions and payload hashes. Use `-UpdateLookup` for a private build/activation; `-LookupLibraryDatabase` keeps an existing shared DB separate from the executables. Existing unmanaged installations remain explicitly identified as reuse. See [LOOKUP_UPDATES.md](LOOKUP_UPDATES.md) for context indexing, source ranges, scope candidates and database migration.
 
@@ -135,13 +135,13 @@ Codex registration sets `tool_timeout_sec=300` for `delphi-compiler-mcp`, preser
 |---|---|
 | Compilation | `toolchain_info` → `compile(project, platform, config)` → check `success`, diagnostics and full log. |
 | Breakpoint/locals | Debug build → `debug_prepare_project` → source breakpoint → `debug_launch` → `debug_wait_for_stop` → stack/evaluate → continue/step. |
-| Ordinary IDE F9 | Open the selected Debug project, rebuild if settings changed, set a source breakpoint, press F9 and verify automatic source/value resolution. See [troubleshooting](DEBUG_TROUBLESHOOTING_RU.md). |
+| Ordinary IDE F9 | Open the selected Debug project, rebuild if settings changed, set a source breakpoint, press F9 and verify automatic source/value resolution. See [troubleshooting](DEBUG_TROUBLESHOOTING.md). |
 | Win64 pause | `debug_pause` → observed `stopped`. The helper is beside the BPL; missing files produce an explicit error. A system break-in may have no Pascal line; inspect the intended thread's stack/known expressions. |
 | Navigation | Selected IDE's `.delphilsp.json` → native `lsp_connect` → definition/hover/implementation/completion; zero-based UTF-16 positions. |
 | Symbol/reference candidates | `lsp_index_workspace` → lookup backend → workspace symbols/references. Verify candidates in current source/native definition; no mechanical text-match rename. |
 | GUI | Link `Autopilot.Bridge.Vcl` or `.Fmx`, add `Source/Bridge` search path and `AUTOPILOT`; call `StartBridge`, then `StopBridge` on shutdown. `gui_backend_info` → attach → explicit PID → inspect/click/read/assert. The IDE needs its separate Autopilot IDE bridge. |
 | Failure outside IDE | EurekaLog prepare/build/postprocess/module-info → reproduce → fresh report with matching build/symbol IDs. |
-| No EurekaLog | Native breakpoints/stack/evaluator and memory workflows in [the dedicated guide](DEBUG_WITHOUT_EUREKALOG_RU.md). |
+| No EurekaLog | Native breakpoints/stack/evaluator and memory workflows in [the dedicated guide](DEBUG_WITHOUT_EUREKALOG.md). |
 
 ## Services and elevation
 
@@ -153,4 +153,4 @@ A raw `StartServiceCtrlDispatcher` callback is a Windows-created thread, not `TT
 
 `dpt_build_and_run` performs one selected build/run; `dpt_export_build_environment` exports a private environment/manifest. `rsm_backend_info` and `rsm_analyze` read procedures, locals, types, imports and source metadata with explicit static-address limits. The installer builds DPT, RsmDesk and the inspector; `-RsmExe`, `--rsm-exe` or `DELPHI_RSM_INSPECTOR_EXE` selects another inspector. Details, exit codes, export licensing and provenance: [DPT.md](DPT.md).
 
-Restart the intended IDE after updating its package. For RSM, source paths, design packages and CPU view, follow [DEBUG_TROUBLESHOOTING_RU.md](DEBUG_TROUBLESHOOTING_RU.md). `scripts/start_test_ide.py --with-user-packages` supports real projects in an isolated copied profile; the default launcher targets minimal fixtures.
+Restart the intended IDE after updating its package. For RSM, source paths, design packages and CPU view, follow [DEBUG_TROUBLESHOOTING.md](DEBUG_TROUBLESHOOTING.md). `scripts/start_test_ide.py --with-user-packages` supports real projects in an isolated copied profile; the default launcher targets minimal fixtures.
