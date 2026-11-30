@@ -23,6 +23,8 @@ def options(tmp_path, **values):
         managed_root=tmp_path / "managed",
         sources_root=REPO.parent,
         lookup_home=None,
+        lookup_library_database=None,
+        update_lookup=False,
         autopilot_exe=None,
         refactoring_root=None,
         eurekalog_path=None,
@@ -91,6 +93,7 @@ async def test_lookup_main_is_resolved_once_to_an_immutable_recorded_commit(
 
     revision = "a" * 40
     remote = AsyncMock(return_value=(0, revision + "\trefs/heads/main\n"))
+    monkeypatch.setitem(setup.SOURCES, "lookup", (setup.SOURCES["lookup"][0], "main"))
     monkeypatch.setattr(setup, "run_process", remote)
     assert await setup.resolved_revision("lookup", tmp_path, False, {}) == revision
     assert await setup.resolved_revision("lookup", tmp_path, True, {}) == revision
@@ -108,6 +111,7 @@ async def test_lookup_resolution_failure_preserves_previous_source_lock(
     tmp_path, monkeypatch
 ):
     lock = tmp_path / "source-lock.json"
+    monkeypatch.setitem(setup.SOURCES, "lookup", (setup.SOURCES["lookup"][0], "main"))
     lock.write_text("{}")
     monkeypatch.setattr(
         setup, "run_process", AsyncMock(return_value=(1, "remote failure"))
@@ -160,6 +164,65 @@ async def test_missing_offline_components_are_explicit(tmp_path):
 async def test_wrong_explicit_tool_path_never_silently_falls_back(tmp_path):
     with pytest.raises(ValueError, match="Explicit lookup"):
         await setup.configure(options(tmp_path, lookup_home=tmp_path / "wrong"))
+
+
+async def test_changed_managed_lookup_cannot_replace_an_existing_profile(tmp_path):
+    import json
+
+    home = tmp_path / "modified managed lookup"
+    home.mkdir()
+    for name in (
+        "delphi-lookup.exe",
+        "delphi-indexer.exe",
+        "delphi-lsp-server.exe",
+        "sqlite3.dll",
+        "vec0.dll",
+    ):
+        (home / name).touch()
+    (home / "build-manifest.json").write_text(
+        json.dumps(
+            {
+                "source_revision": "a" * 40,
+                "parser_revision": setup.LOOKUP_AST_REVISION,
+                "files": {},
+            }
+        )
+    )
+    args = options(tmp_path, lookup_home=home)
+    args.output.write_text("preserve previous profile")
+    with pytest.raises(RuntimeError, match="activation refused"):
+        await setup.configure(args)
+    assert args.output.read_text() == "preserve previous profile"
+
+
+async def test_incomplete_active_managed_lookup_does_not_fall_back(
+    tmp_path, monkeypatch
+):
+    import json
+
+    home = tmp_path / "incomplete managed lookup"
+    home.mkdir()
+    (home / "build-manifest.json").write_text(
+        json.dumps(
+            {
+                "source_revision": setup.SOURCES["lookup"][1],
+                "parser_revision": setup.LOOKUP_AST_REVISION,
+                "files": {},
+            }
+        )
+    )
+    args = options(tmp_path)
+    monkeypatch.setattr(
+        setup,
+        "installed_configuration",
+        lambda: {
+            "delphi_root": str(args.delphi_path),
+            "components": {"lookup": {"home": str(home)}},
+        },
+    )
+    with pytest.raises(RuntimeError, match="payload changed"):
+        await setup.configure(args)
+    assert not args.output.exists()
 
 
 def test_ide_version_is_independent_of_installation_folder_name(tmp_path):

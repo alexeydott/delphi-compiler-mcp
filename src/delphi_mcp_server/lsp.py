@@ -176,6 +176,7 @@ class LspBridge:
         toolchain: Toolchain,
         executable: Path | None = None,
         lookup_home: Path | None = None,
+        lookup_database: Path | None = None,
     ):
         self.toolchain = toolchain
         configured = (
@@ -202,6 +203,16 @@ class LspBridge:
                 configured_lookup or str(toolchain.root / "tools/delphi-lookup"),
             )
         ).resolve()
+        self.library_database = Path(
+            lookup_database
+            or os.environ.get("DELPHI_LOOKUP_DATABASE")
+            or (
+                configured["components"]["lookup"].get("library_database")
+                if configured_lookup
+                else None
+            )
+            or self.lookup_home / "delphi_symbols.db"
+        ).resolve()
         self.rpc = LspClient()
         self.workspace = None
         self.backend = None
@@ -220,10 +231,21 @@ class LspBridge:
             / "symbols.db"
         )
 
-    async def index(self, root: Path, database: Path | None = None):
+    async def index(
+        self,
+        root: Path,
+        database: Path | None = None,
+        *,
+        index_context: Path | None = None,
+        extensions: str = "pas",
+        force: bool = False,
+    ):
         root = root.resolve()
         database = database or self.database(root)
-        if database.resolve() == (self.lookup_home / "delphi_symbols.db").resolve():
+        if database.resolve() in {
+            self.library_database,
+            (self.lookup_home / "delphi_symbols.db").resolve(),
+        }:
             raise ValueError(
                 "Never update the shared Delphi symbol database; choose a project database"
             )
@@ -231,6 +253,22 @@ class LspBridge:
             raise ValueError("Workspace directory not found")
         if database.resolve().is_relative_to(root):
             raise ValueError("Keep the symbol database outside the checkout")
+        selected_extensions = [value.strip().lower() for value in extensions.split(",")]
+        if any(
+            value not in {"pas", "inc", "dpr", "dpk", "lpr", "pp"}
+            for value in selected_extensions
+        ):
+            raise ValueError(
+                "extensions must be a comma-separated selection of pas,inc,dpr,dpk,lpr,pp"
+            )
+        options = ["--no-config", "--extensions", ",".join(selected_extensions)]
+        if index_context:
+            options += ["--index-context", str(index_context.resolve())]
+        if force:
+            options.append("--force")
+        env = dict(self.toolchain.environment())
+        for key in ("EMBEDDING_URL", "OLLAMA_URL", "DELPHI_LOOKUP_FILE_LIST"):
+            env.pop(key, None)
         database.parent.mkdir(parents=True, exist_ok=True)
         code, output = await run_process(
             [
@@ -240,9 +278,10 @@ class LspBridge:
                 str(database),
                 "--category",
                 "user",
+                *options,
             ],
             root,
-            self.toolchain.environment(),
+            env,
             300,
         )
         return {
@@ -315,7 +354,7 @@ class LspBridge:
                     "--lookup-home",
                     str(self.lookup_home),
                     "--database",
-                    str(database or self.lookup_home / "delphi_symbols.db"),
+                    str(database or self.library_database),
                     "--delphi-root",
                     str(self.toolchain.root),
                     "--native-lsp",
@@ -510,12 +549,20 @@ class LspBridge:
     def register_tools(self, mcp):
         @mcp.tool()
         async def lsp_index_workspace(
-            workspace: str, database: str | None = None
+            workspace: str,
+            database: str | None = None,
+            index_context: str | None = None,
+            extensions: str = "pas",
+            force: bool = False,
         ) -> dict[str, Any]:
-            """Incrementally index a project into a unique external delphi-lookup DB. Never updates the shared RTL/library DB. Do not run concurrent indexers on the same DB."""
+            """Index into a unique external DB, never the shared library DB. Optional index_context is an exported selected-compiler snapshot; use it for real defines/includes, regenerate after configuration changes. extensions selects pas,inc,dpr,dpk,lpr,pp (default pas); keep selection on refresh. force rebuilds. One writer per DB; hybrid already owns its project refresh."""
             async with self.session_lock:
                 return await self.index(
-                    Path(workspace), Path(database) if database else None
+                    Path(workspace),
+                    Path(database) if database else None,
+                    index_context=Path(index_context) if index_context else None,
+                    extensions=extensions,
+                    force=force,
                 )
 
         @mcp.tool()
@@ -689,7 +736,7 @@ class LspBridge:
 
         @mcp.tool()
         async def lsp_reindex(force: bool = False) -> dict[str, Any]:
-            """Schedule only hybrid isolated project indexes after external edits/branch switch. Use force after include/define changes. Never writes shared libraries or source files."""
+            """Refresh only hybrid isolated project indexes after saved source/include edits. Force requests a full reparse. Regenerate IDE settings and reconnect after project/compiler/define configuration changes; force cannot repair a stale context. Inspect contextValid/requiresReconnect. Never writes shared libraries or source files."""
             if self.backend != "hybrid":
                 return {"supported": False, "backend": self.backend}
             return {

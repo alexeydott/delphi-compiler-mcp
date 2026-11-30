@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 from delphi_mcp_server.eurekalog import pe_platform
-from delphi_mcp_server.toolchain import Toolchain, run_process
+from delphi_mcp_server.toolchain import Toolchain, installed_configuration, run_process
 
 SOURCES = {
     "dpt": (
@@ -27,7 +27,11 @@ SOURCES = {
     ),
     "lookup": (
         "https://github.com/alexeydott/delphi-lookup",
-        "main",
+        "5aeb6f3a018a908e950c00ca1f76ed9397f1f112",
+    ),
+    "lookup_ast": (
+        "https://github.com/alexeydott/DelphiAST",
+        "b3147bafe6013f59832575d3049224507abe7371",
     ),
     "autopilot": (
         "https://github.com/GabrielOnDelphi/Autopilot-for-Delphi",
@@ -38,6 +42,82 @@ SOURCES = {
         "33ce32590e96771b0c42562f403cf50910a7d40d",
     ),
 }
+
+# Keep the parser paired with the lookup revision that integrates its contract.
+LOOKUP_AST_REVISION = SOURCES["lookup_ast"][1]
+
+
+async def verify_lookup_parser(source, env):
+    code, output = await run_process(
+        [
+            shutil.which("git") or "git",
+            "-C",
+            str(source / "DelphiAST"),
+            "rev-parse",
+            "HEAD",
+        ],
+        source,
+        env,
+        20,
+    )
+    if code or output.strip() != LOOKUP_AST_REVISION:
+        raise RuntimeError(
+            "Lookup DelphiAST submodule does not match the pinned revision"
+        )
+
+
+def deploy_lookup_support(source, output):
+    """Ship the Python engine, context exporter and their public reference docs."""
+    for folder, pattern in (
+        ("LSP", "*.py"),
+        ("LSP", "requirements-mcp.txt"),
+        ("docs", "*.md"),
+        ("DelphiAST", "*.md"),
+    ):
+        destination = output / folder
+        destination.mkdir(parents=True, exist_ok=True)
+        for file in (source / folder).glob(pattern):
+            shutil.copy2(file, destination / file.name)
+    (output / "Tools").mkdir(exist_ok=True)
+    for name in (
+        "write-index-context.py",
+        "index-local-sources.py",
+        "Update-Index.ps1",
+    ):
+        destination = output if name == "Update-Index.ps1" else output / "Tools"
+        shutil.copy2(source / "Tools" / name, destination / name)
+    for name in ("README.md", "AGENTS.md"):
+        shutil.copy2(source / name, output / name)
+
+
+def validate_lookup_manifest(home):
+    recorded = json.loads((home / "build-manifest.json").read_text(encoding="utf-8"))
+    required = {
+        "delphi-lookup.exe",
+        "delphi-indexer.exe",
+        "delphi-lsp-server.exe",
+        "sqlite3.dll",
+        "vec0.dll",
+        "LSP/delphi_lsp.py",
+        "LSP/index_context.py",
+        "LSP/scope_graph.py",
+        "Tools/write-index-context.py",
+    }
+    if (
+        recorded["source_revision"] != SOURCES["lookup"][1]
+        or recorded["parser_revision"] != LOOKUP_AST_REVISION
+        or not required.issubset(recorded["files"])
+        or any(
+            not (home / name).resolve().is_relative_to(home.resolve())
+            or not (home / name).is_file()
+            or hashlib.sha256((home / name).read_bytes()).hexdigest() != digest
+            for name, digest in recorded["files"].items()
+        )
+    ):
+        raise RuntimeError(
+            "Managed lookup payload changed; preserving it instead of activating it"
+        )
+    return recorded
 
 
 def first_complete(candidates, files):
@@ -598,6 +678,22 @@ async def configure(args):
         "sqlite3.dll",
         "vec0.dll",
     ]
+    active = installed_configuration()
+    active_lookup = (
+        active.get("components", {}).get("lookup", {})
+        if active.get("delphi_root")
+        and Path(active["delphi_root"]).resolve() == toolchain.root
+        else {}
+    )
+    if (
+        not args.lookup_home
+        and not args.managed_only
+        and not args.update_lookup
+        and active_lookup.get("home")
+    ):
+        active_home = Path(active_lookup["home"])
+        if (active_home / "build-manifest.json").is_file():
+            validate_lookup_manifest(active_home)
     candidates = (
         [args.lookup_home]
         if args.lookup_home
@@ -605,14 +701,16 @@ async def configure(args):
             []
             if args.managed_only
             else [
+                *([Path(active_lookup["home"])] if active_lookup.get("home") else []),
                 toolchain.root / "tools/delphi-lookup",
                 siblings / "delphi-lookup/bin",
                 siblings / "delphi-lookup/Release",
             ]
         )
     )
-    lookup = first_complete(candidates, files)
-    if args.lookup_home and lookup is None:
+    existing_lookup = first_complete(candidates, files)
+    lookup = None if args.update_lookup else existing_lookup
+    if args.lookup_home and existing_lookup is None:
         raise ValueError(
             "Explicit lookup home must contain all three EXEs, sqlite3.dll and vec0.dll"
         )
@@ -621,8 +719,11 @@ async def configure(args):
     try:
         acquisition = "existing"
         source_revision = None
+        parser_revision = None
+        manifest = None
         if not lookup:
             source = await checkout("lookup", managed, args.offline, env)
+            await verify_lookup_parser(source, env)
             acquisition = "managed_build"
             code, revision = await run_process(
                 [shutil.which("git") or "git", "-C", str(source), "rev-parse", "HEAD"],
@@ -633,30 +734,86 @@ async def configure(args):
             if code or not re.fullmatch(r"[0-9a-f]{40}", revision.strip()):
                 raise RuntimeError("Cannot identify managed lookup source revision")
             source_revision = revision.strip()
-            lookup = managed / "bin" / ("lookup-" + key + "-" + source_revision[:12])
-            if not first_complete([lookup], files):
+            parser_revision = LOOKUP_AST_REVISION
+            lookup = managed / "bin" / ("lookup-v2-" + key + "-" + source_revision[:12])
+            manifest = lookup / "build-manifest.json"
+            if not manifest.is_file():
                 for project in ("delphi-lookup", "delphi-indexer", "delphi-lsp-server"):
                     await build(
-                        toolchain, source / (project + ".dproj"), lookup, "Win64"
+                        toolchain,
+                        source / (project + ".dproj"),
+                        lookup,
+                        "Win64",
+                        extra_search_path=str(source / "DelphiAST/Source")
+                        + ";"
+                        + str(source / "DelphiAST/Source/SimpleParser"),
                     )
                 for name in ("sqlite3.dll", "vec0.dll"):
                     shutil.copy2(source / "bin" / name, lookup / name)
-                if (source / "LSP/delphi_lsp.py").is_file():
-                    (lookup / "LSP").mkdir(exist_ok=True)
-                    for python_file in (source / "LSP").glob("*.py"):
-                        shutil.copy2(python_file, lookup / "LSP" / python_file.name)
+                deploy_lookup_support(source, lookup)
+                payload = [
+                    p
+                    for p in lookup.rglob("*")
+                    if p.is_file()
+                    and p.suffix in (".exe", ".dll", ".py", ".ps1", ".md", ".txt")
+                    and not p.name.endswith("-build.log")
+                ]
+                manifest.write_text(
+                    json.dumps(
+                        {
+                            "source_revision": source_revision,
+                            "parser_revision": parser_revision,
+                            "delphi_root": str(toolchain.root),
+                            "platform": "Win64",
+                            "files": {
+                                p.relative_to(lookup).as_posix(): hashlib.sha256(
+                                    p.read_bytes()
+                                ).hexdigest()
+                                for p in sorted(payload)
+                            },
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+        if (lookup / "build-manifest.json").is_file():
+            manifest = lookup / "build-manifest.json"
+            recorded = validate_lookup_manifest(lookup)
+            source_revision = recorded["source_revision"]
+            parser_revision = recorded["parser_revision"]
+            if acquisition == "existing":
+                acquisition = "managed_reuse"
         assert first_complete([lookup], files)
         assert all(pe_platform(lookup / name) == "Win64" for name in files[:3])
+        preserved_database = (
+            Path(active_lookup["library_database"])
+            if active_lookup.get("library_database")
+            and existing_lookup
+            and existing_lookup == Path(active_lookup["home"]).resolve()
+            else None
+        )
+        database = (
+            args.lookup_library_database
+            or preserved_database
+            or (
+                existing_lookup / "delphi_symbols.db"
+                if args.update_lookup and existing_lookup
+                else lookup / "delphi_symbols.db"
+            )
+        )
+        database = database.resolve()
         components["lookup"] = {
             "status": "ready",
             "home": str(lookup),
-            "library_database": str(lookup / "delphi_symbols.db"),
+            "library_database": str(database),
             "hybrid_available": (lookup / "LSP/delphi_lsp.py").is_file(),
             "source": SOURCES["lookup"][0],
             "acquisition": acquisition,
             "source_revision": source_revision,
+            "parser_revision": parser_revision,
+            "build_manifest": str(manifest) if manifest else None,
+            "context_exporter": str(lookup / "Tools/write-index-context.py"),
         }
-        database = lookup / "delphi_symbols.db"
         command = [
             str(lookup / "delphi-indexer.exe"),
             str(toolchain.root / "source"),
@@ -679,8 +836,20 @@ async def configure(args):
             log_path.write_text(log, encoding="utf-8")
             components["lookup"]["library_index"] = "created" if code == 0 else "failed"
             components["lookup"]["library_index_log"] = str(log_path)
-        report["arguments"] += ["--lookup-home", str(lookup)]
+        report["arguments"] += [
+            "--lookup-home",
+            str(lookup),
+            "--lookup-database",
+            str(database),
+        ]
     except Exception as error:
+        if args.update_lookup or (
+            lookup and (lookup / "build-manifest.json").is_file()
+        ):
+            raise RuntimeError(
+                "Lookup activation refused; preserve the previous profile: "
+                + str(error)
+            ) from error
         components["lookup"] = {
             "status": "unavailable",
             "reason": str(error),
@@ -782,7 +951,11 @@ async def configure(args):
     }
     lock = managed / "source-lock.json"
     if lock.is_file():
-        report["resolved_sources"] = json.loads(lock.read_text(encoding="utf-8"))
+        report["resolved_sources"] = {
+            name: entry
+            for name, entry in json.loads(lock.read_text(encoding="utf-8")).items()
+            if name in SOURCES and (entry.get("url"), entry.get("ref")) == SOURCES[name]
+        }
     destination = args.output or managed / ("dependencies-" + key + ".json")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -813,6 +986,12 @@ if __name__ == "__main__":
         default=Path(os.environ["LOCALAPPDATA"]) / "delphi-compiler-mcp/dependencies",
     )
     parser.add_argument("--lookup-home", type=Path)
+    parser.add_argument("--lookup-library-database", type=Path)
+    parser.add_argument(
+        "--update-lookup",
+        action="store_true",
+        help="Build and activate the pinned pair privately; preserve existing lookup files and DB",
+    )
     parser.add_argument("--autopilot-exe", type=Path)
     parser.add_argument("--refactoring-root", type=Path)
     parser.add_argument("--eurekalog-path", type=Path)

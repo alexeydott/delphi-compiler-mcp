@@ -265,22 +265,14 @@ async def test_real_hybrid_recovers_unsaved_buffer_then_exhausts_budget(project)
 
 
 @pytest.mark.asyncio
-async def test_real_hybrid_without_settings_reports_index_fallback(project):
+async def test_real_hybrid_without_settings_refuses_guessed_index_context(project):
     root, config = project
     config.unlink()
     server = DelphiMCPServer()
     try:
-        await call(server, "lsp_connect", workspace=str(root), backend="hybrid")
-        status = await wait_index(server)
-        assert status["native"]["state"] == "unavailable" and status["native"]["reason"]
-        result = await call(
-            server, "lsp_definition", file=str(root / "Main.dpr"), line=5, character=14
-        )
-        assert (
-            result["provenance"] == "index"
-            and result["approximate"]
-            and result["result"]
-        ), result
+        with pytest.raises(ToolError, match="selected indexing context"):
+            await call(server, "lsp_connect", workspace=str(root), backend="hybrid")
+        assert server.lsp.rpc.process is None
     finally:
         await server.lsp.close()
 

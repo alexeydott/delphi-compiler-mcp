@@ -91,6 +91,11 @@ Examples:
         type=Path,
         help="delphi-lookup installation (overrides DELPHI_LOOKUP_HOME)",
     )
+    parser.add_argument(
+        "--lookup-database",
+        type=Path,
+        help="Read-only shared lookup library DB (overrides DELPHI_LOOKUP_DATABASE)",
+    )
     args = parser.parse_args()
 
     try:
@@ -103,6 +108,7 @@ Examples:
             autopilot_exe=args.autopilot_exe,
             lsp_exe=args.lsp_exe,
             lookup_home=args.lookup_home,
+            lookup_database=args.lookup_database,
             dpt_exe=args.dpt_exe,
             rsm_exe=args.rsm_exe,
         )

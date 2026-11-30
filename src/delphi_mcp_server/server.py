@@ -35,6 +35,7 @@ class DelphiMCPServer:
         lookup_home: Path | None = None,
         dpt_exe: Path | None = None,
         rsm_exe: Path | None = None,
+        lookup_database: Path | None = None,
     ):
         self.toolchain = Toolchain(delphi_path)
         self.log_dir = (
@@ -52,7 +53,7 @@ class DelphiMCPServer:
         )
         self.eurekalog = EurekaLogTools(self.toolchain, eurekalog_path)
         self.gui = AutopilotAdapter(self.debugger, autopilot_exe)
-        self.lsp = LspBridge(self.toolchain, lsp_exe, lookup_home)
+        self.lsp = LspBridge(self.toolchain, lsp_exe, lookup_home, lookup_database)
         self.dpt = DptTools(self.toolchain, dpt_exe, rsm_exe)
         self._build_lock = asyncio.Lock()
 

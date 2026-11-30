@@ -32,7 +32,7 @@ New-Item -ItemType Directory -Path (Split-Path $database) -Force | Out-Null
 & $profile.python_executable -c "import os,subprocess,sys; env=dict(os.environ); env.pop('EMBEDDING_URL',None); env.pop('OLLAMA_URL',None); env.pop('DELPHI_LOOKUP_FILE_LIST',None); subprocess.run(sys.argv[1:],env=env,check=True)" "$lookupHome\delphi-indexer.exe" $workspace --no-config --database $database --category user
 & "$lookupHome\delphi-lookup.exe" 'TExampleController' --database $database -n 10
 # Shared reference database: read only, independently of the project DB.
-& "$lookupHome\delphi-lookup.exe" 'TStringList' --category stdlib -n 5
+& "$lookupHome\delphi-lookup.exe" 'TStringList' --database $profile.components.lookup.library_database --category stdlib -n 5
 ```
 
 Use narrow source roots or a vendor-supported explicit manifest for large trees; exclude backups, outputs and duplicate checkouts. Read the installed fork's README/AGENTS for its manifest/config options instead of inventing CLI flags. FTS5 needs no Ollama. If a database is locked, identify the existing writer and wait; do not delete WAL/database files or launch another writer. For maximum predictability, clear inherited `EMBEDDING_URL`/`OLLAMA_URL` only in the indexer's child environment if those variables select an unwanted embedding service.
@@ -41,7 +41,7 @@ For APIs outside the workspace, query the shared `stdlib`/`third_party` categori
 
 Search with `lsp_search_identifiers(scope="project"|"index"|"all")`, then request definition/hover/signature help at the **original use site**. Verify declarations/overloads in current disk source before edits. Indexed candidates and references are approximate; inspect `provenance`, `approximate` and capabilities. Native DelphiLSP 23.0 does not advertise all operations; unsupported is not an empty successful answer. Its declaration request can toggle the enclosing routine: use definition/hover/signature help for a callee.
 
-LSP uses zero-based lines and UTF-16 offsets; debugger/OpenUnit use one-based lines. Synchronize saved or unsaved changes with `lsp_open_document`. Refresh the project index after saved external changes/branch switches; use `lsp_reindex(force=true)` after include/define changes. Let the current update publish before using it. After changing Debug instrumentation, refresh the selected IDE's `.delphilsp.json` so its defines, paths and DCU settings agree with the build. Avoid duplicate native/hybrid sessions for a large project. Recovery applies to owned LSP reads, never to replay of GUI/debugger actions.
+LSP uses zero-based lines and UTF-16 offsets; debugger/OpenUnit use one-based lines. Synchronize saved or unsaved changes with `lsp_open_document`. Refresh the project index after saved source/include edits. After project/compiler/define changes, regenerate settings and reconnect; force does not repair a stale configuration. See [LOOKUP_UPDATES.md](LOOKUP_UPDATES.md) for context export, scope candidates and safe shared-library migration. Let the current update publish before using it. After changing Debug instrumentation, refresh the selected IDE's `.delphilsp.json` so its defines, paths and DCU settings agree with the build. Avoid duplicate native/hybrid sessions for a large project. Recovery applies to owned LSP reads, never to replay of GUI/debugger actions.
 
 ## 3. Prepare ordinary Debug/F9 for GUI automation
 

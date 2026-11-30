@@ -13,6 +13,10 @@ param(
     [switch]$NoRegisterDptProtocol,
     [string]$SourcesRoot,
     [string]$LookupHome,
+    [string]$LookupLibraryDatabase,
+    [switch]$UpdateLookup,
+    [switch]$UpdateLibraryIndex,
+    [string]$LibrarySourcesConfig,
     [string]$AutopilotExe,
     [string]$EurekaLogPath,
     [string]$RefactoringRoot,
@@ -70,6 +74,8 @@ New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 $dependencyFile = Join-Path $stateDirectory 'dependencies.json'
 $dependencyArgs = @((Join-Path $PSScriptRoot 'setup_dependencies.py'), '--delphi-path', $DelphiPath, '--output', $dependencyFile)
 if ($Offline) { $dependencyArgs += '--offline' }
+if ($UpdateLookup) { $dependencyArgs += '--update-lookup' }
+if ($LookupLibraryDatabase) { $dependencyArgs += @('--lookup-library-database', $LookupLibraryDatabase) }
 if ($SkipStdlibIndex) { $dependencyArgs += '--no-stdlib-index' }
 if ($IndexStdlib) { $dependencyArgs += '--index-stdlib' }
 foreach ($entry in @(@('sources-root', $SourcesRoot), @('lookup-home', $LookupHome), @('autopilot-exe', $AutopilotExe), @('eurekalog-path', $EurekaLogPath), @('refactoring-root', $RefactoringRoot), @('dpt-exe', $DptExe), @('java-home', $JavaHome), @('fitnesse-home', $FitNesseHome))) {
@@ -78,6 +84,17 @@ foreach ($entry in @(@('sources-root', $SourcesRoot), @('lookup-home', $LookupHo
 & $pythonExe @dependencyArgs
 if ($LASTEXITCODE -ne 0) { throw 'Companion discovery failed; inspect its explicit path arguments' }
 $dependencies = Get-Content -LiteralPath $dependencyFile -Raw | ConvertFrom-Json
+if ($UpdateLookup -and $dependencies.components.lookup.status -ne 'ready') {
+    throw ("Pinned lookup update failed; keeping the active installation: " + $dependencies.components.lookup.reason)
+}
+if ($UpdateLibraryIndex) {
+    if ($dependencies.components.lookup.status -ne 'ready') { throw 'Library update requires a ready lookup installation.' }
+    $libraryArgs = @((Join-Path $PSScriptRoot 'update_lookup_library.py'), '--lookup-home', $dependencies.components.lookup.home,
+        '--database', $dependencies.components.lookup.library_database, '--delphi-path', $DelphiPath)
+    if ($LibrarySourcesConfig) { $libraryArgs += @('--config', $LibrarySourcesConfig) }
+    & $pythonExe @libraryArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Library index update failed; inspect its private progress report. The previous database is retained.' }
+}
 $dependencies | Add-Member -NotePropertyName checkout_root -NotePropertyValue $repoRoot -Force
 $dependencies | Add-Member -NotePropertyName python_executable -NotePropertyValue $pythonExe -Force
 $dependencies | Add-Member -NotePropertyName compiler_only -NotePropertyValue ([bool]$CompilerOnly) -Force
@@ -116,6 +133,7 @@ $dependencies.components | Add-Member -NotePropertyName ide_autopilot -NotePrope
 $dependencies | Add-Member -NotePropertyName agent_workflow -NotePropertyValue @{
     guide = (Join-Path $repoRoot 'docs\AGENT_WORKFLOW.md')
     project_preparation_script = (Join-Path $PSScriptRoot 'prepare_agent_project.py')
+    lookup_library_update_script = (Join-Path $PSScriptRoot 'update_lookup_library.py')
 } -Force
 [System.IO.File]::WriteAllText($dependencyFile, ($dependencies | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 $skillSource = Join-Path $repoRoot 'skills\delphi-compiler-mcp'
