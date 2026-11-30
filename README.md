@@ -8,7 +8,7 @@ For a complete agent investigation, use **[docs/AGENT_WORKFLOW.md](docs/AGENT_WO
 
 ## Install on Windows
 
-Python 3.10+, Git and a licensed Delphi installation are required. **First ask which Delphi version and IDE root the user wants.** Reuse an explicit choice already made; the example path below belongs to this development workstation and is not a universal default. Detailed setup, dependency sources and usage: **[docs/INSTALL_RU.md](docs/INSTALL_RU.md)**.
+Python 3.10+, Git and a licensed Delphi installation are required. **First ask which Delphi version and IDE root the user wants.** Reuse an explicit choice already made; the example path below belongs to this development workstation and is not a universal default. Detailed setup, dependency sources and usage: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ```powershell
 .\scripts\install.ps1 -DelphiPath 'D:\Embarcadero RAD Studio\23.0' -DelphiVersion '23.0'
@@ -26,6 +26,24 @@ No global Python/PATH/compiler changes are made. Other IDE versions are not regi
 
 To uninstall this tool's debugger and IDE Autopilot registrations, close relevant IDEs, run `.venv\Scripts\python.exe scripts\uninstall_plugin.py --delphi-path '<selected-root>'` and `codex mcp remove delphi-compiler-mcp`. Files, reports, unrelated packages and IDE settings are retained. Previous registrations remain in the per-package backup JSON for deliberate restoration.
 
+## Connect from any MCP client
+
+This is a local Windows MCP server. A client can use it without a Codex-specific plugin: configure the server process, let the client's MCP implementation initialize the session, discover tools, then call them through that client.
+
+1. Install for the user's selected Delphi root as described above. On an existing machine, read `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json` first; reuse its `delphi_root`, `python_executable` and companion paths.
+2. Import the `delphi-compiler-mcp` entry from the **generated** `%LOCALAPPDATA%\delphi-compiler-mcp\installations\<installation-id>\mcp_config.json` printed by the installer. An identical copy is installed at `%USERPROFILE%\.codex\skills\delphi-compiler-mcp\references\mcp_config.json`, even when Codex registration is skipped. Copy `command`, the complete `args` array and any `env` into your client's equivalent MCP configuration. The generated file uses `mcpServers`; clients with another configuration format need those same process fields in their own format. The repository-root `mcp_config.json` is a development example, not the selected machine's configuration.
+3. Use **stdio**, the default transport. The client launches the configured Windows Python process; do not start a separate stdio server in a terminal and expect another client to attach to it. Keep module arguments and paths as separate array items. Preserve `--lookup-database`, `--bridge-dir` and other generated overrides when present. Set the client's tool deadline to at least **300 seconds** for the default hybrid recovery budget, and longer than `lsp_connect.request_timeout` for custom budgets.
+4. Start a fresh MCP session after changing registration or installed paths. Through the client's MCP SDK/protocol, initialize the session and request `tools/list`; the currently validated version exposes **74 tools**. Use the returned schemas and the client's actual tool-name prefix. Call `toolchain_info` and verify the selected IDE/compilers before building. [INSTALL.md](docs/INSTALL.md#connect-a-third-party-agent) includes a standalone Python MCP SDK example.
+5. Follow [AGENTS.md](AGENTS.md#connect-and-start-a-task) for the first calls and [AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) for a complete investigation. Compilation needs no running IDE. IDE debugging needs the selected IDE with its debugger package loaded; GUI control also needs the appropriate Autopilot bridge in the IDE/application.
+
+Read the generated entry without guessing an installation ID:
+
+```powershell
+Get-Content "$env:USERPROFILE\.codex\skills\delphi-compiler-mcp\references\mcp_config.json" -Raw -Encoding UTF8
+```
+
+If tools are missing, inspect the client's server startup error, absolute interpreter path and installed package before retrying. If tools exist but no IDE is discovered, use `debug_discovery_info` and `debug_list_ides`; check package loading and the configured discovery directory. A functioning MCP connection does not by itself establish an IDE or application connection. Do not publish discovery-file tokens.
+
 ## Configurable discovery and external tools
 
 ```powershell
@@ -34,7 +52,7 @@ To uninstall this tool's debugger and IDE Autopilot registrations, close relevan
 
 The publisher's priority is `DELPHI_MCP_BRIDGE_DIR`, shared registry setting `HKCU\Software\DelphiCompilerMCP\23.0\BridgeDirectory`, default `%LOCALAPPDATA%\delphi-compiler-mcp\bridges`. Python additionally accepts `--bridge-dir` with highest priority. Use the same directory on both sides. `debug_discovery_info` inspects it; `debug_set_bridge_directory` changes this MCP instance's lookup without moving files. Per-PID files contain secrets and are excluded from publication.
 
-Optional integrations use separate installations; saved component paths precede the legacy development-machine fallbacks below. Acquisition, build pins and licensing are documented in [the installation guide](docs/INSTALL_RU.md).
+Optional integrations use separate installations; saved component paths precede the legacy development-machine fallbacks below. Acquisition, build pins and licensing are documented in [the installation guide](docs/INSTALL.md).
 
 | Integration | CLI option / environment | Default |
 |---|---|---|
@@ -75,7 +93,7 @@ Install test dependencies once:
 
 This runs Python tests and compiles/runs native **DUnitX transport tests for Win32 and Win64**, checking discovered test counts and NUnit XML. It follows the supplied `D:\tools\delphi-targeted-tests` methodology. Artifacts stay in ignored `tests\artifacts` / `.mcp-build` directories.
 
-Full integration tests require the installer-built adapted DPT/RsmDesk inspector and private Java/FitNesse setup described in [docs/DPT_RU.md](docs/DPT_RU.md). They compile actual Win32/Win64 fixtures for BuildAndRun and RSM analysis, exercise positive/negative Lint assertions, and test errors/timeouts separately. Live IDE runs also execute conditional memory-write breakpoints on both architectures.
+Full integration tests require the installer-built adapted DPT/RsmDesk inspector and private Java/FitNesse setup described in [docs/DPT.md](docs/DPT.md). They compile actual Win32/Win64 fixtures for BuildAndRun and RSM analysis, exercise positive/negative Lint assertions, and test errors/timeouts separately. Live IDE runs also execute conditional memory-write breakpoints on both architectures.
 
 Every run erases old coverage data and enforces **100% Python statement/branch coverage** across the complete server package. Controlled error/timeout tests complement real compiler and IDE scenarios; the percentage does not measure Pascal coverage. See [docs/TESTING.md](docs/TESTING.md) for failure contracts, test design and the regression caught by the clean run.
 

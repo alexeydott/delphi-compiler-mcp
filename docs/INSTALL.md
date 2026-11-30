@@ -77,13 +77,59 @@ Installed instructions receive this machine's actual paths. Git templates and th
 4. Inspect `debug_discovery_info`, then `debug_connect(ide_pid=...)` when multiple IDEs exist. Never read/publish discovery tokens.
 5. Before Pascal edits, use lookup, inspect current source and compile the project. If the library database is absent, build it using the recorded command.
 
+## Connect a third-party agent
+
+An MCP-capable agent/client needs the generated server entry, not a Codex plugin. Import `mcpServers["delphi-compiler-mcp"]` from the `mcp_config.json` printed by installation, or its identical copy at `%USERPROFILE%/.codex/skills/delphi-compiler-mcp/references/mcp_config.json`. Preserve `command`, every `args` item and any `env`; adapt only the outer configuration format required by that client. Use the recorded Windows Python, not another workstation's interpreter or a WSL Python. The client starts the stdio process and performs MCP initialization, then discovers `tools/list`.
+
+The generated entry includes the selected Delphi, managed lookup, separate shared database and optional bridge/RSM overrides. Reconstructing it from only `--delphi-path` loses those selections. The repository-root example is not a substitute for the generated installation file. Use a fresh client session after changes. Allow at least 300 seconds for default hybrid requests, or a deadline longer than the returned `request_timeout` when using a larger recovery budget.
+
+For an agent that uses the Python MCP SDK directly, save this example locally as `connect_mcp.py`. The installed MCP environment already includes that SDK:
+
+```python
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def connect(config_file):
+    config = json.loads(Path(config_file).read_text(encoding="utf-8-sig"))
+    entry = config["mcpServers"]["delphi-compiler-mcp"]
+    parameters = StdioServerParameters(
+        command=entry["command"], args=entry["args"], env=entry.get("env")
+    )
+    async with stdio_client(parameters) as (read, write):
+        async with ClientSession(read, write) as client:
+            await client.initialize()
+            tools = (await client.list_tools()).tools
+            print("Available tools:", ", ".join(tool.name for tool in tools))
+            result = await client.call_tool("toolchain_info", {})
+            if result.isError:
+                raise RuntimeError(str(result.content))
+            print(result.model_dump_json(exclude_none=True))
+
+
+asyncio.run(connect(sys.argv[1]))
+```
+
+```powershell
+$profile = Get-Content "$env:LOCALAPPDATA\delphi-compiler-mcp\active-installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$config = "$env:USERPROFILE\.codex\skills\delphi-compiler-mcp\references\mcp_config.json"
+& $profile.python_executable .\connect_mcp.py $config
+```
+
+The currently validated server lists 74 tools. Use their actual schemas and read results before dependent actions. Tool names may have a client-specific prefix; no shell `mcp call` command is supplied. This example opens no project and starts no IDE/application. For the first navigation/build/debug/GUI calls, follow [AGENTS.md](../AGENTS.md#connect-and-start-a-task). An IDE connection additionally requires its loaded debugger package and PID-specific discovery; Autopilot requires the appropriate IDE/application bridge. EurekaLog is optional.
+
 ## Workflow routes
 
-[DPT_RU.md](DPT_RU.md) covers DPT, OpenUnit, Lint and URL routing. Additional installation options are `-DptExe`, `-JavaHome`, `-FitNesseHome` and `-NoRegisterDptProtocol`. Normal installation builds adapted DPT with separate SlimForDelphi/Java 21/FitNesse, registers only per-user `dpt://`, and backs up the old handler. CLI `RECENT/LATEST` is not used to select another Delphi; project/lint requests validate the selected root. The profile records actual paths and the linter SHA-256. DPT uses a binary-hash directory to avoid overwriting loaded tools. Global Java/PATH and other IDE registrations are preserved.
+[DPT.md](DPT.md) covers DPT, OpenUnit, Lint and URL routing. Additional installation options are `-DptExe`, `-JavaHome`, `-FitNesseHome` and `-NoRegisterDptProtocol`. Normal installation builds adapted DPT with separate SlimForDelphi/Java 21/FitNesse, registers only per-user `dpt://`, and backs up the old handler. CLI `RECENT/LATEST` is not used to select another Delphi; project/lint requests validate the selected root. The profile records actual paths and the linter SHA-256. DPT uses a binary-hash directory to avoid overwriting loaded tools. Global Java/PATH and other IDE registrations are preserved.
 
 Updated EXE smoke tests and the exported-context/scope/migration integration checks are described in [TESTING.md](TESTING.md). Offline updates require the pinned sources/submodules already acquired. Ordinary reinstalls prefer the active managed distribution and preserve the shared DB; no user checkout is reset. This adapter does not require a separate lookup MCP registration.
 
-Codex registration sets `tool_timeout_sec=300` for `delphi-compiler-mcp`, preserving a larger existing value. `scripts/configure_codex.py` edits TOML with a comment-preserving parser and atomic replacement. It locates configuration through `CODEX_HOME` or `%USERPROFILE%/.codex`; other MCP entries are preserved. Other clients need a deadline longer than hybrid connect's returned `request_timeout`. Recovery and `bin64/DelphiLSP.exe` for large models are documented in [AGENTS.md](../AGENTS.md#hybrid-recovery-and-client-deadline) and [FAQ_RU.md](FAQ_RU.md).
+Codex registration sets `tool_timeout_sec=300` for `delphi-compiler-mcp`, preserving a larger existing value. `scripts/configure_codex.py` edits TOML with a comment-preserving parser and atomic replacement. It locates configuration through `CODEX_HOME` or `%USERPROFILE%/.codex`; other MCP entries are preserved. Other clients need a deadline longer than hybrid connect's returned `request_timeout`. Recovery and `bin64/DelphiLSP.exe` for large models are documented in [AGENTS.md](../AGENTS.md#hybrid-recovery-and-client-deadline) and [FAQ.md](FAQ.md).
 
 | Task | Sequence |
 |---|---|
@@ -105,6 +151,6 @@ The test creates only `DelphiMcpTest_<run-id>_*` services under `LocalService`, 
 
 A raw `StartServiceCtrlDispatcher` callback is a Windows-created thread, not `TThread`. The verified EurekaLog scenario sets `System.IsMultiThread := True` before dispatch and explicitly enables EurekaLog **inside the service worker**, restoring its previous state afterward. Do not enable handlers in unrelated system threads. Without thread activation, the test found fallback RTL handling → `TThread.Synchronize` → hang while the main thread remained in the SCM dispatcher. `SvcMgr` requires its own Service profile and lifecycle scenario.
 
-`dpt_build_and_run` performs one selected build/run; `dpt_export_build_environment` exports a private environment/manifest. `rsm_backend_info` and `rsm_analyze` read procedures, locals, types, imports and source metadata with explicit static-address limits. The installer builds DPT, RsmDesk and the inspector; `-RsmExe`, `--rsm-exe` or `DELPHI_RSM_INSPECTOR_EXE` selects another inspector. Details, exit codes, export licensing and provenance: [DPT_RU.md](DPT_RU.md).
+`dpt_build_and_run` performs one selected build/run; `dpt_export_build_environment` exports a private environment/manifest. `rsm_backend_info` and `rsm_analyze` read procedures, locals, types, imports and source metadata with explicit static-address limits. The installer builds DPT, RsmDesk and the inspector; `-RsmExe`, `--rsm-exe` or `DELPHI_RSM_INSPECTOR_EXE` selects another inspector. Details, exit codes, export licensing and provenance: [DPT.md](DPT.md).
 
 Restart the intended IDE after updating its package. For RSM, source paths, design packages and CPU view, follow [DEBUG_TROUBLESHOOTING_RU.md](DEBUG_TROUBLESHOOTING_RU.md). `scripts/start_test_ide.py --with-user-packages` supports real projects in an isolated copied profile; the default launcher targets minimal fixtures.

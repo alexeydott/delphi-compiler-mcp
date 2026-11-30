@@ -59,7 +59,7 @@ The CLI also had an unreachable third transport path after argparse had restrict
 .\.venv\Scripts\python.exe scripts\run_tests.py --ide-pid <PID> --bridge-dir '<path>' --eurekalog --gui
 ```
 
-SCM acceptance is separate and elevated: prepare/run `scripts/test_scm.py` as described in [INSTALL_RU.md](INSTALL_RU.md). `--scm-results <file>` validates a previously completed report; it does **not** rerun SCM or claim fresh elevation. Keep its provenance/date distinct from the current Python/native/IDE run.
+SCM acceptance is separate and elevated: prepare/run `scripts/test_scm.py` as described in [INSTALL.md](INSTALL.md). `--scm-results <file>` validates a previously completed report; it does **not** rerun SCM or claim fresh elevation. Keep its provenance/date distinct from the current Python/native/IDE run.
 
 Reports are in ignored `tests/artifacts`: `pytest.xml`, `native-Win32.xml`, `native-Win64.xml`, `coverage.json`, `live-debug.json`, `gui-debug-results.json`, `eurekalog-results.json`, `test-run.json`, and full logs. See [VALIDATION.md](VALIDATION.md) for the measured acceptance result and remaining external/platform limits.
 
