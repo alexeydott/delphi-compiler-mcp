@@ -10,7 +10,7 @@ uses
   Winapi.Windows, Winapi.TlHelp32, System.SysUtils, System.Classes, System.IOUtils,
   System.Win.Registry,
   System.JSON, System.TypInfo, System.Variants, System.Generics.Collections,
-    ToolsAPI, CommonOptionStrs, DCCStrs, Mcp.JsonRpc;
+    ToolsAPI, CommonOptionStrs, DCCStrs, Mcp.JsonRpc, Mcp.LinuxDebug;
 
 type
   TDebuggerBridge = class;
@@ -64,6 +64,7 @@ type
     FEvaluation: TJSONObject;
     FPending: Boolean;
     FLaunchRequested: Boolean;
+    FRemoteLaunch: Boolean;
     FLaunchTick: UInt64;
     FAttached, FDetachOnReset: Boolean;
     FPauseBreakpoint: IOTABreakpoint;
@@ -498,6 +499,11 @@ begin
     for Item in TArray<string>.Create('source\rtl\sys', 'source\rtl\common',
       'source\rtl\win', 'source\vcl', 'source\fmx', 'source\ToolsAPI') do
       AddPath(TPath.Combine(FRoot, Item));
+    if Project.CurrentPlatform = 'Linux64' then
+    begin
+      AddPath(TPath.Combine(FRoot, 'source\rtl\posix'));
+      AddPath(TPath.Combine(FRoot, 'source\rtl\linux'));
+    end;
     WasModified := Project.ProjectOptions.ModifiedState;
     try
       Project.ProjectOptions.Values[sDebugger_DebugSourcePath] := Paths.DelimitedText;
@@ -514,13 +520,21 @@ begin
 end;
 
 function TDebuggerBridge.JsonThread(const Thread: IOTAThread): TJSONObject;
+var P: IOTAProcess; SourceReadable: Boolean;
 begin
   Result := TJSONObject.Create;
   if Thread = nil then Exit;
   Result.AddPair('thread_id', TJSONNumber.Create(Thread.OSThreadID));
   Result.AddPair('name', Thread.ThreadName);
   Result.AddPair('state', GetEnumName(TypeInfo(TOTAThreadState), Ord(Thread.State)));
-  if Thread.State = tsStopped then
+  P := FServices.CurrentProcess;
+  // The Linux LLDB backend can report tsNone at a real source breakpoint.
+  // Only for that backend use its observed stopped process state; never query
+  // source positions on a running Windows or Linux thread.
+  SourceReadable := Thread.State = tsStopped;
+  if (P <> nil) and (P.GetProcessType = optLinux64) then
+    SourceReadable := P.ProcessState in [psStopped, psException, psFault];
+  if SourceReadable then
   begin
     Result.AddPair('file', Thread.CurrentFile);
     Result.AddPair('line', TJSONNumber.Create(Thread.CurrentLine));
@@ -533,7 +547,7 @@ begin
 end;
 
 function TDebuggerBridge.Status: TJSONObject;
-var P: IOTAProcess; Caps: TJSONArray;
+var P: IOTAProcess; Caps: TJSONArray; IsLinux: Boolean;
 begin
   P := FServices.CurrentProcess;
   if (P = nil) or (P.ProcessState in [psStopped, psException, psFault, psNoProcess, psTerminated]) then
@@ -543,11 +557,13 @@ begin
   Result.AddPair('delphi_root', FRoot);
   Result.AddPair('ide_path', ParamStr(0));
   Result.AddPair('protocol', TJSONNumber.Create(1));
+  Result.AddPair('debug_platforms', TJSONArray.Create.Add('Win32').Add('Win64').Add('Linux64'));
   Result.AddPair('state', ProcessState(P));
   if (P = nil) and FLaunchRequested then
   begin
     Result.RemovePair('state').Free;
     if GetTickCount64 - FLaunchTick < 15000 then Result.AddPair('state', 'starting')
+    else if FRemoteLaunch then Result.AddPair('state', 'launch_pending')
     else if FAttached then Result.AddPair('state', 'attach_failed')
     else Result.AddPair('state', 'launch_failed');
   end;
@@ -556,19 +572,26 @@ begin
   Result.AddPair('win64_pause_helper', PauseHelperPath);
   Result.AddPair('win64_pause_helper_available', TJSONBool.Create(TFile.Exists(PauseHelperPath)));
   Result.AddPair('address_breakpoint_count', TJSONNumber.Create(FServices.AddressBkptCount));
+  IsLinux := ((P <> nil) and (P.GetProcessType = optLinux64)) or
+    ((P = nil) and (GetActiveProject <> nil) and (GetActiveProject.CurrentPlatform = 'Linux64'));
+  if IsLinux then Result.AddPair('process_scope', 'remote')
+  else Result.AddPair('process_scope', 'local');
+  if P <> nil then Result.AddPair('process_type', GetEnumName(TypeInfo(TOTAProcessType), Ord(P.GetProcessType)));
   Caps := TJSONArray.Create;
-  Caps.Add('launch').Add('attach').Add('continue').Add('stop')
+  Caps.Add('launch').Add('continue').Add('stop')
     .Add('step_over').Add('step_into').Add('step_out').Add('source_breakpoints')
     .Add('conditional_breakpoints').Add('threads').Add('stack_trace')
     .Add('evaluate').Add('deferred_evaluate').Add('events');
   Result.AddPair('capabilities', Caps);
   Caps.Add('pause');
-  Caps.Add('data_breakpoints');
+  if not IsLinux then Caps.Add('attach').Add('data_breakpoints');
   Result.AddPair('pause_pending', TJSONBool.Create(FPauseBreakpoint <> nil));
   if (P <> nil) and not (P.ProcessState in [psNothing, psTerminated, psNoProcess]) then
   begin
     Result.AddPair('process_id', TJSONNumber.Create(P.OSProcessId));
     Result.AddPair('executable', P.ExeName);
+    if IsLinux and (GetActiveProject <> nil) then
+      Result.AddPair('local_project_target', GetActiveProject.ProjectOptions.TargetName);
       // Source-position queries are only valid for a stopped debugger thread.
       // Querying them while the Win64 engine is running can disconnect it.
       if P.ProcessState in [psStopped, psException, psFault] then
@@ -647,7 +670,7 @@ var
   O: TJSONObject;
   I, Line, Count, MaxItems: Integer;
   After, Cursor, Oldest: Int64;
-  FileName, Expr, Exe: string;
+  FileName, Expr, Exe, TargetPlatform: string;
   Buffer: array[0..16383] of Char;
   CanModify: Boolean;
   Address: TOTAAddress;
@@ -830,6 +853,9 @@ begin
       raise Exception.Create('A debuggee is already active; stop it explicitly first');
     if Method <> 'debug/attach' then
     begin
+      TargetPlatform := P.GetValue<string>('platform', 'Win32');
+      if (TargetPlatform <> 'Win32') and (TargetPlatform <> 'Win64') and (TargetPlatform <> 'Linux64') then
+        raise Exception.Create('platform must be Win32, Win64 or Linux64');
       Exe := P.GetValue<string>('project', '');
       if not TFile.Exists(Exe) then raise Exception.Create('Project not found');
       Project := GetActiveProject;
@@ -843,8 +869,25 @@ begin
         Project := GetActiveProject;
       end;
       if Project = nil then raise Exception.Create('No active project');
-      Project.CurrentPlatform := P.GetValue<string>('platform', 'Win32');
-      Project.CurrentConfiguration := P.GetValue<string>('config', 'Debug');
+      if TargetPlatform = 'Linux64' then
+      begin
+        O := PrepareLinuxProject(Project, P, Method = 'debug/launch');
+        try
+          if Method = 'debug/prepareProject' then
+            Exit(TJSONObject.Create.AddPair('project', Project.FileName)
+              .AddPair('target', Project.ProjectOptions.TargetName)
+              .AddPair('platform', Project.CurrentPlatform).AddPair('config', Project.CurrentConfiguration)
+              .AddPair('debug_source_paths', ConfigureSourcePaths(Project))
+              .AddPair('linux', O.Clone as TJSONValue));
+        finally
+          O.Free;
+        end;
+      end
+      else
+      begin
+        Project.CurrentPlatform := TargetPlatform;
+        Project.CurrentConfiguration := P.GetValue<string>('config', 'Debug');
+      end;
       if Method = 'debug/prepareProject' then
         Exit(TJSONObject.Create.AddPair('project', Project.FileName)
           .AddPair('target', Project.ProjectOptions.TargetName)
@@ -860,6 +903,7 @@ begin
       // The public CreateProcess method is a no-op without a project and can
       // AV in dbkdebugide290 with one. Use the IDE's supported Run command.
       FLaunchRequested := True;
+      FRemoteLaunch := TargetPlatform = 'Linux64';
       FAttached := False;
       FLaunchTick := GetTickCount64;
       try
@@ -875,10 +919,13 @@ begin
       if I <= 0 then raise Exception.Create('Invalid process ID');
       if GetActiveProject = nil then
         raise Exception.Create('Prepare the matching project before attaching; this IDE has no active debugger project');
+      if GetActiveProject.CurrentPlatform = 'Linux64' then
+        raise Exception.Create('Linux64 Attach to Process is not supported by the Delphi debugger; use debug_launch through PAServer');
       ConfigureSourcePaths(GetActiveProject).Free;
       FAttached := True;
       FDetachOnReset := P.GetValue<Boolean>('detach_on_reset', True);
       FLaunchRequested := True;
+      FRemoteLaunch := False;
       FLaunchTick := GetTickCount64;
       try
         FServices.AttachProcess(I, True, FDetachOnReset);
@@ -968,7 +1015,12 @@ begin
     if Proc.ProcessState <> psRunning then raise Exception.Create('Debuggee must be running');
     if Proc.GetProcessType in [optWin64, optWin64x] then Exit(PauseWin64(Proc));
     if Proc.GetProcessType = optWin32 then Exit(PauseWin32(Proc));
-    raise Exception.Create('Pause is supported for Windows x86/x64 debuggees only');
+    if Proc.GetProcessType = optLinux64 then
+    begin
+      Proc.Pause;
+      Exit(TJSONObject.Create.AddPair('accepted', TJSONBool.Create(True)).AddPair('method', 'linux_native'));
+    end;
+    raise Exception.Create('Pause is supported for Windows x86/x64 and Linux64 debuggees only');
   end
   else if (Method = 'debug/stop') or (Method = 'debug/detach') then
   begin

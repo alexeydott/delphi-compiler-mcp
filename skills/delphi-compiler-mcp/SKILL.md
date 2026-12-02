@@ -5,6 +5,14 @@ description: Build and debug Delphi projects with RAD Studio ToolsAPI, navigate 
 
 # Delphi compiler and diagnostics
 
+Call `list_build_platforms` to inspect actual Win32/Win64/Linux64 compiler/RTL
+availability. Ask the user to select the target unless the current task already
+selects it. For Linux64, follow [references/docs/LINUX_DEBUG.md](references/docs/LINUX_DEBUG.md):
+matching PAServer, imported SDK, explicit profile/SDK selection, in-memory
+preparation, MSBuild properties, IDE F9 deployment, remote PID scope and verified
+source stops. Linux Attach to Process and the bridge's data breakpoints are not
+supported. Windows GUI, RSM, SCM and pause-helper assumptions do not apply.
+
 For Delphi code search, use the dedicated `delphi-lookup` skill or read
 [references/docs/LOOKUP_SEARCH.md](references/docs/LOOKUP_SEARCH.md). It explains
 MCP versus CLI search, project/library scopes and missing-DB recovery. A Windows

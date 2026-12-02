@@ -13,6 +13,11 @@ from functools import cached_property
 from pathlib import Path
 
 DEFAULT_DELPHI = Path(r"D:\Embarcadero RAD Studio\23.0")
+BUILD_COMPILERS = {
+    "Win32": "dcc32.exe",
+    "Win64": "dcc64.exe",
+    "Linux64": "dcclinux64.exe",
+}
 
 
 def installed_configuration() -> dict:
@@ -104,12 +109,32 @@ class Toolchain:
         raise ValueError("Cannot determine BDS version from selected IDE rsvars.bat")
 
     def compiler(self, platform: str) -> Path:
-        if platform not in ("Win32", "Win64"):
-            raise ValueError("platform must be Win32 or Win64")
-        path = self.root / "bin" / ("dcc32.exe" if platform == "Win32" else "dcc64.exe")
+        if platform not in BUILD_COMPILERS:
+            raise ValueError("platform must be Win32, Win64 or Linux64")
+        path = self.root / "bin" / BUILD_COMPILERS[platform]
         if not path.is_file():
             raise FileNotFoundError(f"Selected Delphi compiler not found: {path}")
         return path
+
+    def build_platforms(self) -> list[dict]:
+        result = []
+        for platform, name in BUILD_COMPILERS.items():
+            compiler = self.root / "bin" / name
+            rtl = self.root / "lib" / platform.lower() / "release"
+            result.append(
+                {
+                    "platform": platform,
+                    "compiler": str(compiler),
+                    "compiler_available": compiler.is_file(),
+                    "rtl": str(rtl),
+                    "rtl_available": rtl.is_dir(),
+                    "available": compiler.is_file() and rtl.is_dir(),
+                    "sdk_required": platform == "Linux64",
+                    "project_file_required": platform == "Linux64",
+                    "remote_debugger_required": platform == "Linux64",
+                }
+            )
+        return result
 
     def clean_environment(self) -> dict[str, str]:
         env = {k.upper(): v for k, v in os.environ.items()}

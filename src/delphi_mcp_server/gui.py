@@ -135,10 +135,15 @@ class AutopilotAdapter:
             and pid != getattr(self.debugger, "ide_pid", None)
         ):
             status = await self.debugger.call("debug/status")
-            if status.get("process_id") == pid and status["state"] in (
-                "stopped",
-                "exception",
-                "fault",
+            if (
+                status.get("process_scope") != "remote"
+                and status.get("process_id") == pid
+                and status["state"]
+                in (
+                    "stopped",
+                    "exception",
+                    "fault",
+                )
             ):
                 raise RuntimeError(
                     "Target is stopped in the debugger. Continue before GUI operations."

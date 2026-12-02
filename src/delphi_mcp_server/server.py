@@ -73,6 +73,15 @@ class DelphiMCPServer:
 
     def _register_tools(self):
         @self.mcp.tool()
+        async def list_build_platforms() -> dict[str, Any]:
+            """List MCP-supported build targets and actual compiler/RTL availability in the selected Delphi. No automatic choice: ask the user unless the target is already authorized. Availability is not a license, project compatibility, Linux SDK or PAServer verification; use debug_prepare_project for the actual target."""
+            return {
+                "delphi_root": str(self.toolchain.root),
+                "platforms": self.toolchain.build_platforms(),
+                "selection_required": True,
+            }
+
+        @self.mcp.tool()
         async def toolchain_info() -> dict[str, Any]:
             """Verify the selected RAD Studio environment; never falls back to PATH."""
             env = await asyncio.to_thread(self.toolchain.environment)
@@ -181,6 +190,13 @@ class DelphiMCPServer:
             ".dpk",
         ):
             raise ValueError(f"Project file not found or unsupported: {path}")
+        if platform == "Linux64" and path.suffix.lower() not in (
+            ".dproj",
+            ".groupproj",
+        ):
+            raise ValueError(
+                "Linux64 requires a .dproj/.groupproj with its selected imported Linux SDK; a bare source cannot supply linker/sysroot settings"
+            )
         properties = msbuild_properties or {}
         if properties and path.suffix.lower() not in (".dproj", ".groupproj"):
             raise ValueError("MSBuild properties require a .dproj or .groupproj")
@@ -216,11 +232,12 @@ class DelphiMCPServer:
                         "/p:DCC_DebugInformation=2",
                         "/p:DCC_DebugInfoInExe=true",
                         "/p:DCC_LocalDebugSymbols=true",
-                        "/p:DCC_RemoteDebug=true",
                         "/p:DCC_Optimize=false",
                         "/p:DCC_GenerateStackFrames=true",
                         "/p:DCC_DebugDCUs=true",
                     ]
+                    if platform != "Linux64":
+                        command += ["/p:DCC_RemoteDebug=true"]
                 if search_paths:
                     command += ["/p:DCC_UnitSearchPath=" + "%3B".join(search_paths)]
                 if map_file:

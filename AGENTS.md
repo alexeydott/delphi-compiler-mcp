@@ -6,7 +6,15 @@ For an end-to-end investigation, follow [docs/AGENT_WORKFLOW.md](docs/AGENT_WORK
 
 ## Connect and start a task
 
-These instructions work with any local Windows MCP client. First follow [README.md: Connect from any MCP client](README.md#connect-from-any-mcp-client) or the [SDK example](docs/INSTALL.md#connect-a-third-party-agent). Use the generated installation's `command`/complete `args`/`env`, stdio initialization and `tools/list`; no Codex-specific tool prefix or invented command-line invocation is required. Read the active installation profile and verify `toolchain_info`. The currently validated server exposes 74 tools; the running server's schemas are authoritative. Allow at least 300 seconds per tool with default hybrid settings.
+Call `list_build_platforms` to inspect adapter-supported targets and installed
+compiler/RTL availability for the selected Delphi. Ask which target to use when
+the task has not already selected one; never silently select Linux/the newest
+IDE or change a previously authorized target. Linux64 additionally needs an
+imported SDK and a live PAServer/profile; compiler presence alone is insufficient.
+Follow [docs/LINUX_DEBUG.md](docs/LINUX_DEBUG.md) for Linux preparation, deployment,
+source/symbol checks, remote PID ownership and the vendor's attach limitations.
+
+These instructions work with any local Windows MCP client. First follow [README.md: Connect from any MCP client](README.md#connect-from-any-mcp-client) or the [SDK example](docs/INSTALL.md#connect-a-third-party-agent). Use the generated installation's `command`/complete `args`/`env`, stdio initialization and `tools/list`; no Codex-specific tool prefix or invented command-line invocation is required. Read the active installation profile and verify `toolchain_info`. The currently validated server exposes 75 tools; the running server's schemas are authoritative. Allow at least 300 seconds per tool with default hybrid settings.
 
 Start with the route needed by the task:
 
@@ -31,7 +39,7 @@ retry lookup before falling back to text-only investigation; `rg` complements
 lookup for text, directives, filenames and verification in current source.
 
 - On a new machine, ask which **Delphi version and IDE root** the user wants. Reuse a selection already authorized in the conversation. Never infer a universal path from this workstation's `D:\Embarcadero RAD Studio\23.0` example or silently select the newest IDE. Run the installer with the chosen `-DelphiPath` and optional checked `-DelphiVersion`; see [docs/INSTALL.md](docs/INSTALL.md) for dependency sources and setup.
-- Read the installed skill's `references/INSTALLATION.json` or `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json` for actual IDE, interpreter, checkout and companion paths. Update MCP arguments/scripts from that profile. Explicit arguments/environment override it. The debugger package is built and ABI-checked for **BDS 23.0 / Win32 IDE**; it debugs Win32 and Win64 targets. Other IDE versions require their own package build and validation, or explicit `-CompilerOnly` installation.
+- Read the installed skill's `references/INSTALLATION.json` or `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json` for actual IDE, interpreter, checkout and companion paths. Update MCP arguments/scripts from that profile. Explicit arguments/environment override it. The debugger package is built and ABI-checked for **BDS 23.0 / Win32 IDE**; it debugs Win32/Win64 locally and Linux64 through PAServer. Other IDE versions require their own package build and validation, or explicit `-CompilerOnly` installation.
 - Before Pascal edits, use `D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\delphi-lookup.exe`, verify signatures in the current source, supplement with `rg`, and compile the actual project. Use a separate project/worktree symbol DB outside Git.
 - ToolsAPI references: [Embarcadero OTAPI-Docs](https://github.com/Embarcadero/OTAPI-Docs), its wiki and examples, and the selected installation's `source\ToolsAPI\ToolsAPI.pas`. Local signatures and execution evidence take precedence over examples from another release.
 - Record the selected toolchain, target architecture/configuration, executable path, PID, source revision, relevant symbols, exact observation and report path. A successful handshake/build alone does not verify a debug scenario.

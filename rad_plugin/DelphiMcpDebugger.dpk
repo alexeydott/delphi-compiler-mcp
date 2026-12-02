@@ -9,6 +9,7 @@ requires
   rtl, vcl, designide, IndySystem, IndyCore;
 
 contains
+  Mcp.LinuxDebug in 'Mcp.LinuxDebug.pas',
   Mcp.JsonRpc in 'Mcp.JsonRpc.pas',
   Mcp.Debugger in 'Mcp.Debugger.pas';
 

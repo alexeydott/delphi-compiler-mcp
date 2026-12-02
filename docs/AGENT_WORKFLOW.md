@@ -4,6 +4,12 @@ Use this guide with [AGENTS.md](../AGENTS.md) and the installed server's actual 
 
 ## 1. Establish the task and selected installation
 
+Use `list_build_platforms` to discover the adapter's available compilers/RTL.
+Ask the user for the target when the task has not selected one; reuse an already
+authorized selection. Linux64 needs a matching remote profile, imported SDK and
+PAServer. Follow [LINUX_DEBUG.md](LINUX_DEBUG.md) for that preparation and launch
+route instead of applying the Windows GUI/F9 instrumentation below to Linux.
+
 Read `references/INSTALLATION.json` beside the installed skill, or `%LOCALAPPDATA%/delphi-compiler-mcp/active-installation.json`. It records the selected IDE, Python interpreter, checkout and companion paths. `agent_workflow` points to this guide and the project preparation script; `components.ide_autopilot` records the IDE automation package. Verify `toolchain_info` and discover tool schemas.
 
 Reuse a Delphi version/root already selected by the user. On a new machine ask for that selection; do not silently choose the newest installed IDE. The debugger and IDE Autopilot package are validated for BDS 23.0 / Win32 IDE, debugging Win32/Win64 targets. Other releases need separate package validation or compiler-only installation.

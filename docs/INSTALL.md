@@ -174,7 +174,7 @@ $config = "$env:USERPROFILE\.codex\skills\delphi-compiler-mcp\references\mcp_con
 & $profile.python_executable .\connect_mcp.py $config
 ```
 
-The currently validated server lists 74 tools. Use their actual schemas and read results before dependent actions. Tool names may have a client-specific prefix; no shell `mcp call` command is supplied. This example opens no project and starts no IDE/application. For the first navigation/build/debug/GUI calls, follow [AGENTS.md](../AGENTS.md#connect-and-start-a-task). An IDE connection additionally requires its loaded debugger package and PID-specific discovery; Autopilot requires the appropriate IDE/application bridge. EurekaLog is optional.
+The currently validated server lists 75 tools. Use their actual schemas and read results before dependent actions. Tool names may have a client-specific prefix; no shell `mcp call` command is supplied. This example opens no project and starts no IDE/application. For the first navigation/build/debug/GUI calls, follow [AGENTS.md](../AGENTS.md#connect-and-start-a-task). An IDE connection additionally requires its loaded debugger package and PID-specific discovery; Autopilot requires the appropriate IDE/application bridge. EurekaLog is optional.
 
 ## Workflow routes
 

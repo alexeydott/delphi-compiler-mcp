@@ -16,6 +16,29 @@ class BridgeError(RuntimeError):
     pass
 
 
+def linux_options(
+    platform, remote_profile, sdk_name, add_platform=False, test_connection=False
+):
+    if platform != "Linux64":
+        if (
+            remote_profile is not None
+            or sdk_name is not None
+            or add_platform
+            or test_connection
+        ):
+            raise ValueError("Remote profile/SDK options require Linux64")
+        return {}
+    options = {"add_platform": add_platform, "test_connection": test_connection}
+    for key, value in (("remote_profile", remote_profile), ("sdk_name", sdk_name)):
+        if value is not None:
+            if not value.strip() or any(c in value for c in "\0\r\n"):
+                raise ValueError(
+                    "Profile/SDK names must be nonempty and contain no control separators"
+                )
+            options[key] = value
+    return options
+
+
 class JsonRpcClient:
     """Serialized calls, no automatic replay of debugger mutations."""
 
@@ -165,6 +188,14 @@ class DebuggerBridge:
             await self.connect(self.ide_pid)
         return await self.rpc.call(method, params)
 
+    async def require_platform_support(self, platform):
+        if platform == "Linux64":
+            status = await self.call("debug/status")
+            if "Linux64" not in status.get("debug_platforms", []):
+                raise BridgeError(
+                    "Linux64 requires the updated IDE debugger package; install it and restart the selected IDE before preparation/launch"
+                )
+
     def register_tools(self, mcp):
         @mcp.tool()
         async def debug_discovery_info() -> dict[str, Any]:
@@ -209,19 +240,34 @@ class DebuggerBridge:
 
         @mcp.tool()
         async def debug_prepare_project(
-            project: str, platform: str = "Win32", config: str = "Debug"
+            project: str,
+            platform: str = "Win32",
+            config: str = "Debug",
+            remote_profile: str | None = None,
+            sdk_name: str | None = None,
+            add_platform: bool = False,
+            test_connection: bool = False,
         ) -> dict[str, Any]:
-            """Open/select an explicit project before setting breakpoints. Configures debugger source paths from the active project/modules/search paths and selected IDE sources; returns debug_source_paths directories and unresolved macros, plus the actual target. Changes are in memory. Opening can reload IDE breakpoints; refuses to replace another active project."""
+            """Prepare Win32/Win64/Linux64 before breakpoints. Returns actual target and local source paths. Linux64 reports platform/profile/SDK readiness; optional explicit remote_profile/sdk_name select existing IDE entries, add_platform enables the supported Linux target, test_connection tests PAServer without retry. Inspect linux.ready/issues; missing setup never launches a wizard. Changes remain in memory; refuses replacing another project."""
             path = Path(project).resolve()
             if (
                 not path.is_file()
                 or path.suffix.lower() != ".dproj"
-                or platform not in ("Win32", "Win64")
+                or platform not in ("Win32", "Win64", "Linux64")
             ):
-                raise ValueError("Require existing .dproj and Win32/Win64")
+                raise ValueError("Require existing .dproj and Win32/Win64/Linux64")
+            options = linux_options(
+                platform, remote_profile, sdk_name, add_platform, test_connection
+            )
+            await self.require_platform_support(platform)
             return await self.call(
                 "debug/prepareProject",
-                {"project": str(path), "platform": platform, "config": config},
+                {
+                    "project": str(path),
+                    "platform": platform,
+                    "config": config,
+                    **options,
+                },
             )
 
         @mcp.tool()
@@ -230,13 +276,19 @@ class DebuggerBridge:
             args: list[str] | None = None,
             platform: str = "Win32",
             config: str = "Debug",
+            remote_profile: str | None = None,
+            sdk_name: str | None = None,
         ) -> dict[str, Any]:
-            """Open/run an explicit .dproj through the IDE Run command. Sets active platform/config and run arguments in memory; the IDE may compile changes. Refuses to replace another active project. Set breakpoints first."""
+            """Run a built Win32/Win64/Linux64 .dproj through IDE F9. Linux64 validates existing profile/SDK and PAServer, then IDE deployment launches remotely. args use the IDE's Run Parameters tokenizer on every target, not Linux shell quoting. Preparation/build and source breakpoints come first. Accepted is asynchronous, not proof of deployment or a stop; never replay after timeout."""
             path = Path(project).resolve()
             if not path.is_file() or path.suffix.lower() != ".dproj":
                 raise ValueError("project must be an existing .dproj")
-            if platform not in ("Win32", "Win64"):
-                raise ValueError("platform must be Win32 or Win64")
+            if platform not in ("Win32", "Win64", "Linux64"):
+                raise ValueError("platform must be Win32, Win64 or Linux64")
+            options = linux_options(platform, remote_profile, sdk_name)
+            if any("\0" in arg for arg in args or []):
+                raise ValueError("Run arguments cannot contain NUL")
+            await self.require_platform_support(platform)
             return await self.call(
                 "debug/launch",
                 {
@@ -244,6 +296,7 @@ class DebuggerBridge:
                     "platform": platform,
                     "config": config,
                     "arguments": subprocess.list2cmdline(args or []),
+                    **options,
                 },
             )
 
@@ -264,7 +317,7 @@ class DebuggerBridge:
             (
                 "debug_pause",
                 "pause",
-                "Request a verified Windows break-in with an owned temporary IDE breakpoint. Win32 uses the matching x86 Windows module; Win64 uses the installed native helper. Confirm with debug_wait_for_stop; the stop can be on a synthetic thread without a Pascal source line.",
+                "Request pause; confirm the observed stop with debug_wait_for_stop. Linux64 uses its IDE remote backend, never Windows PID APIs. Windows uses a verified break-in and owned temporary breakpoint (Win64 helper). A stop can be on a synthetic thread without a Pascal source line.",
             ),
             (
                 "debug_stop",

@@ -1,5 +1,15 @@
 # Installation, LSP and testing FAQ
 
+**Can an agent prepare Linux debugging and discover build platforms?** Use
+`list_build_platforms`, then confirm the desired target with the user unless it
+was already specified. `debug_prepare_project(platform="Linux64")` reports the
+project's supported/enabled target, existing profiles/SDKs, expanded local SDK
+cache and optional PAServer connection check. Explicit `remote_profile`,
+`sdk_name` and `add_platform` configure the project in memory. Build with the
+returned `linux.msbuild_properties`; `debug_launch` uses IDE F9 deployment.
+Linux attach and this bridge's data breakpoints remain unsupported. Read
+[LINUX_DEBUG.md](LINUX_DEBUG.md); Windows process/GUI/RSM assumptions do not apply.
+
 **Why does lookup report a missing DB under a Windows sandbox path?** The shell
 and MCP host can have different `LOCALAPPDATA` values. Do not reconstruct a
 previous MCP database path from shell environment variables or copy its hash.

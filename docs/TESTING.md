@@ -1,5 +1,14 @@
 # Coverage and failure contracts
 
+Linux64: `tests/test_linux_debug.py` covers explicit platform inventory, IDE
+selection, remote-option refusals, argument serialization, SDK-bound MSBuild,
+bare-source refusal, remote/local PID separation and private test-profile file
+copies. `scripts/test_linux_debug.py` exercises the actual installed bridge and
+PAServer: prepare/build/deploy, source positions/values, conditional breakpoint,
+steps, remote pause/stop, invalid ELF/profile/SDK/configuration and attach refusal.
+See [LINUX_DEBUG.md](LINUX_DEBUG.md). Windows native/GUI/F9 suites remain separate
+regressions; Linux execution does not establish support for every distribution.
+
 `tests/test_lookup_skill.py` checks the dedicated lookup skill and read-only path
 helper with redirected `LOCALAPPDATA`, a separate library DB, a missing project
 DB, missing executables/profile and relative-path refusal. Deployment checks
@@ -16,7 +25,7 @@ The installed skill is also checked through the host's `skills/list` request:
 one enabled `delphi-lookup` entry in user scope, no load errors. Private evidence:
 `tests/artifacts/lookup-skill-discovery.json`.
 
-`scripts/test_installed_session.py` is the fresh-client acceptance route. It reads both generated/installed-skill configurations without reconstructing or overriding process arguments, verifies 74 schemas and actual loaded package paths in an owned IDE, then checks Win32/Win64 builds, RSM, Pascal stop positions, global 40 -> 42 and local 42, all step modes, runtime output and 24 pause/resume cycles across sleep/busy/kernel waits. The architecture order repeats across a second MCP process so Win32-after-Win64 regressions are observable. It caught a native Win32 `IOTAProcess.Pause` request that was accepted but never stopped a running process; the bridge now uses a verified x86 Windows break-in and removes its temporary address breakpoint back to the baseline count. Fixtures/reports remain ignored.
+`scripts/test_installed_session.py` is the fresh-client acceptance route. It reads both generated/installed-skill configurations without reconstructing or overriding process arguments, verifies 75 schemas and actual loaded package paths in an owned IDE, then checks Win32/Win64 builds, RSM, Pascal stop positions, global 40 -> 42 and local 42, all step modes, runtime output and 24 pause/resume cycles across sleep/busy/kernel waits. The architecture order repeats across a second MCP process so Win32-after-Win64 regressions are observable. It caught a native Win32 `IOTAProcess.Pause` request that was accepted but never stopped a running process; the bridge now uses a verified x86 Windows break-in and removes its temporary address breakpoint back to the baseline count. Fixtures/reports remain ignored.
 
 `tests/test_skill_installation.py` deploys the actual skill into a fresh directory and simulates an upgrade with all six retired `_RU` guides. It checks cleanup/idempotence, retained local originals and custom notes, the installed LICENSE/profile/client configuration, explicit path adaptation and local links/anchors. Missing files, stale names, invalid anchors and links outside the package must fail before existing instructions are changed. An actual junction tests refusal to write/delete outside the selected skill directory. The CLI's install and read-only verification modes are exercised separately; no IDE build is required for this test.
 

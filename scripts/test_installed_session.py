@@ -124,7 +124,7 @@ async def main():
                         init = await client.initialize()
                         listed = await client.list_tools()
                         names = [t.name for t in listed.tools]
-                        assert len(names) == len(set(names)) == 74, names
+                        assert len(names) == len(set(names)) == 75, names
                         assert {
                             "compile",
                             "build",
@@ -185,7 +185,7 @@ async def main():
                         report["sessions"].append(
                             {
                                 "route": label,
-                                "tool_count": 74,
+                                "tool_count": 75,
                                 "tools": names,
                                 "server": init.serverInfo.model_dump(),
                                 "exact_generated_entry": True,

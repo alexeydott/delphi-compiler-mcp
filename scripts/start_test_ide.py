@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import time
@@ -14,6 +16,28 @@ from pathlib import Path
 from delphi_mcp_server.debugger import BridgeError, DebuggerBridge
 from delphi_mcp_server.server import DelphiMCPServer
 from delphi_mcp_server.toolchain import installed_configuration, run_process
+
+
+def copy_deployment_settings(appdata: Path, version: str, test_name: str):
+    """Clone only private IDE deployment definitions, never SDK caches or sources."""
+    if not re.fullmatch(r"DelphiMcpTest[0-9a-f]{12}", test_name) or not re.fullmatch(
+        r"\d+\.\d+", version
+    ):
+        raise ValueError("Expected an owned test IDE name and BDS version")
+    base = appdata.resolve() / "Embarcadero"
+    source, destination = base / "BDS" / version, base / test_name / version
+    if not destination.resolve().is_relative_to(base) or destination.exists():
+        raise ValueError(
+            "Deployment settings destination must be a new private test directory"
+        )
+    destination.mkdir(parents=True)
+    for file in source.iterdir():
+        if file.is_file() and (
+            file.suffix.lower() in {".profile", ".sdk"}
+            or file.name == "EnvOptions.proj"
+        ):
+            shutil.copy2(file, destination / file.name)
+    return destination
 
 
 def copy_key(source, destination):
@@ -107,6 +131,7 @@ async def main(args):
     test_name = "DelphiMcpTest" + uuid.uuid4().hex[:12]
     registry = rf"Software\Embarcadero\{test_name}\23.0"
     copy_key(r"Software\Embarcadero\BDS\23.0", registry)
+    copy_deployment_settings(Path(os.environ["APPDATA"]), "23.0", test_name)
     for sub in ("Known Packages", "Experts"):
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, registry + "\\" + sub) as key:
             names = []

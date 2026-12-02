@@ -22,6 +22,7 @@
     <DelphiCompile Include="DelphiMcpDebugger.dpk"><MainSource>MainSource</MainSource></DelphiCompile>
     <DCCReference Include="Mcp.JsonRpc.pas"/>
     <DCCReference Include="Mcp.Debugger.pas"/>
+    <DCCReference Include="Mcp.LinuxDebug.pas"/>
   </ItemGroup>
   <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets"/>
 </Project>

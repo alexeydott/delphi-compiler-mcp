@@ -1,12 +1,17 @@
 # Delphi Compiler MCP
 
-Local MCP server for **Delphi builds, real IDE debugging, optional EurekaLog diagnostics, LSP navigation and Autopilot GUI scenarios**. Both Win32 and Win64 targets support launch, breakpoints, stepping, inspection and verified pause/resume. The ToolsAPI package runs in the 32-bit BDS 23.0 IDE.
+Local MCP server for **Delphi builds, real IDE debugging, optional EurekaLog diagnostics, LSP navigation and Autopilot GUI scenarios**. Win32/Win64 and remote Linux64 targets support launch, source breakpoints, stepping, inspection and observed pause/resume. Linux requires its selected SDK/PAServer profile. The ToolsAPI package runs in the 32-bit BDS 23.0 IDE.
 
 Start with **[AGENTS.md](AGENTS.md)** for client-independent workflows and the GUI, DLL, console and service scenarios. **[docs/VALIDATION.md](docs/VALIDATION.md)** records what was actually tested and the remaining limits.
 
 For a complete agent investigation, use **[docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md)**: isolated lookup indexing, compiler navigation, persistent Debug/F9 instrumentation, autonomous startup dialogs and GUI control, breakpoint inspection, and complementary DPT/RSM/memory diagnostics. `scripts/prepare_agent_project.py` previews/applies project settings without rewriting application startup.
 
 ## Install on Windows
+
+`list_build_platforms` reports available Win32/Win64/Linux64 compiler and RTL
+payloads in the selected Delphi. Agents must ask for the target unless it is
+already selected by the task. Linux64 build/debug setup and actual remote launch
+requirements are in [docs/LINUX_DEBUG.md](docs/LINUX_DEBUG.md).
 
 For code search and missing-index recovery, follow
 [docs/LOOKUP_SEARCH.md](docs/LOOKUP_SEARCH.md). Installation deploys a dedicated
@@ -38,7 +43,7 @@ This is a local Windows MCP server. A client can use it without a Codex-specific
 1. Install for the user's selected Delphi root as described above. On an existing machine, read `%LOCALAPPDATA%\delphi-compiler-mcp\active-installation.json` first; reuse its `delphi_root`, `python_executable` and companion paths.
 2. Import the `delphi-compiler-mcp` entry from the **generated** `%LOCALAPPDATA%\delphi-compiler-mcp\installations\<installation-id>\mcp_config.json` printed by the installer. An identical copy is installed at `%USERPROFILE%\.codex\skills\delphi-compiler-mcp\references\mcp_config.json`, even when Codex registration is skipped. Copy `command`, the complete `args` array and any `env` into your client's equivalent MCP configuration. The generated file uses `mcpServers`; clients with another configuration format need those same process fields in their own format. The repository-root `mcp_config.json` is a development example, not the selected machine's configuration.
 3. Use **stdio**, the default transport. The client launches the configured Windows Python process; do not start a separate stdio server in a terminal and expect another client to attach to it. Keep module arguments and paths as separate array items. Preserve `--lookup-database`, `--bridge-dir` and other generated overrides when present. Set the client's tool deadline to at least **300 seconds** for the default hybrid recovery budget, and longer than `lsp_connect.request_timeout` for custom budgets.
-4. Start a fresh MCP session after changing registration or installed paths. Through the client's MCP SDK/protocol, initialize the session and request `tools/list`; the currently validated version exposes **74 tools**. Use the returned schemas and the client's actual tool-name prefix. Call `toolchain_info` and verify the selected IDE/compilers before building. [INSTALL.md](docs/INSTALL.md#connect-a-third-party-agent) includes a standalone Python MCP SDK example.
+4. Start a fresh MCP session after changing registration or installed paths. Through the client's MCP SDK/protocol, initialize the session and request `tools/list`; the currently validated version exposes **75 tools**. Use the returned schemas and the client's actual tool-name prefix. Call `toolchain_info` and verify the selected IDE/compilers before building. [INSTALL.md](docs/INSTALL.md#connect-a-third-party-agent) includes a standalone Python MCP SDK example.
 5. Follow [AGENTS.md](AGENTS.md#connect-and-start-a-task) for the first calls and [AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) for a complete investigation. Compilation needs no running IDE. IDE debugging needs the selected IDE with its debugger package loaded; GUI control also needs the appropriate Autopilot bridge in the IDE/application.
 
 Read the generated entry without guessing an installation ID:
@@ -95,7 +100,7 @@ After installation, run:
 .\.venv\Scripts\python.exe scripts\test_installed_session.py
 ```
 
-This opens two fresh stdio MCP sessions using the exact generated entry and the installed skill's copy, from a different working directory. It verifies 74 schemas and actual installed package paths, then exercises build/compile, matching RSM, source breakpoints, known global/local values, stepping and repeated pause/resume on Win32/Win64. Sleep loops, busy loops and blocked kernel waits run in disposable fixtures under an owned IDE profile. Win32 uses a verified Windows break-in rather than relying on the IDE's unstable native pause across backend switches. The report is `tests/artifacts/fresh-installed-session-results.json`; user projects and IDEs are left alone. Ordinary F9/Autopilot acceptance is available through `scripts/test_agent_f9.py`.
+This opens two fresh stdio MCP sessions using the exact generated entry and the installed skill's copy, from a different working directory. It verifies 75 schemas and actual installed package paths, then exercises build/compile, matching RSM, source breakpoints, known global/local values, stepping and repeated pause/resume on Win32/Win64. Sleep loops, busy loops and blocked kernel waits run in disposable fixtures under an owned IDE profile. Win32 uses a verified Windows break-in rather than relying on the IDE's unstable native pause across backend switches. The report is `tests/artifacts/fresh-installed-session-results.json`; user projects and IDEs are left alone. Ordinary F9/Autopilot acceptance is available through `scripts/test_agent_f9.py`.
 
 ## Tests
 
